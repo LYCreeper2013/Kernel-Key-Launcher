@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>cn.lycreeper</groupId>
+    <artifactId>KKMCL</artifactId>
+    <version>1.1.0</version>
+    <packaging>jar</packaging>
+
+    <name>KKMCL</name>
+    <description>轻量、纯净、跨平台的 Minecraft 启动器</description>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <!-- 全部使用 Java 21 语法（record / switch 表达式 / 文本块 / 虚拟线程） -->
+        <maven.compiler.release>21</maven.compiler.release>
+    </properties>
+
+    <dependencies>
+        <!-- JSON 解析：版本 JSON、资源索引、Modrinth API、配置与账号持久化 -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.10.1</version>
+        </dependency>
+        <!--
+            原 pom 里还声明了 OkHttp，但整个源码树里没有任何一处 import okhttp3，
+            属于纯粹的死依赖（会让成品 jar 白白多出 ~3.7MB 和 kotlin-stdlib）。
+            网络层已统一到 JDK 自带的 java.net.http.HttpClient（见 cn.lycreeper.net.Http），
+            因此这里移除该依赖。
+        -->
+    </dependencies>
+
+    <build>
+        <finalName>KKMCL</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <release>${maven.compiler.release}</release>
+                    <encoding>UTF-8</encoding>
+                    <showDeprecation>false</showDeprecation>
+                </configuration>
+            </plugin>
+
+            <!-- 可执行胖 JAR -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.3</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <!-- 不要再生成 dependency-reduced-pom.xml 污染项目根目录 -->
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer
+                                        implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>cn.lycreeper.Launcher</mainClass>
+                                    <manifestEntries>
+                                        <Implementation-Title>KKMCL</Implementation-Title>
+                                        <Implementation-Version>${project.version}</Implementation-Version>
+                                        <Implementation-Vendor>LYCreeper</Implementation-Vendor>
+                                        <!-- 让 Swing 在 Windows 上使用更好的字体渲染 -->
+                                        <Add-Opens>java.base/java.lang</Add-Opens>
+                                    </manifestEntries>
+                                </transformer>
+                            </transformers>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>module-info.class</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 把胖 JAR 包成 EXE -->
+            <plugin>
+                <groupId>com.akathist.maven.plugins.launch4j</groupId>
+                <artifactId>launch4j-maven-plugin</artifactId>
+                <version>2.1.1</version>
+                <executions>
+                    <execution>
+                        <id>l4j-gui</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>launch4j</goal>
+                        </goals>
+                        <configuration>
+                            <headerType>gui</headerType>
+                            <jar>${project.build.directory}/${project.build.finalName}.jar</jar>
+                            <outfile>${project.build.directory}/${project.build.finalName}.exe</outfile>
+                            <dontWrapJar>false</dontWrapJar>
+                            <icon>${project.basedir}/src/main/resources/KKMCL.ico</icon>
+                            <chdir>.</chdir>
+                            <!-- 运行期不需要控制台窗口；排查问题时把它改成 console -->
+                            <stayAlive>false</stayAlive>
+                            <jre>
+                                <!-- 源码使用 Java 21 语法，最低必须是 21 -->
+                                <minVersion>21.0.0</minVersion>
+                                <jdkPreference>preferJre</jdkPreference>
+                                <path></path>
+                            </jre>
+                            <messages>
+                                <startupErr>KKMCL 启动失败，请确认已安装 Java 21 或更高版本。</startupErr>
+                                <bundledJreErr>内置的 Java 运行时不可用，请重新安装 KKMCL。</bundledJreErr>
+                                <jreVersionErr>KKMCL 需要 Java 21 或更高版本，请前往 https://adoptium.net/ 安装后重试。</jreVersionErr>
+                                <launcherErr>无法启动 KKMCL，可能已被安全软件拦截。</launcherErr>
+                            </messages>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

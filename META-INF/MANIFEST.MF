@@ -1,0 +1,9 @@
+Manifest-Version: 1.0
+Created-By: Maven JAR Plugin 3.4.1
+Build-Jdk-Spec: 25
+Main-Class: cn.lycreeper.Launcher
+Add-Opens: java.base/java.lang
+Implementation-Title: KKMCL
+Implementation-Vendor: LYCreeper
+Implementation-Version: 1.1.0
+

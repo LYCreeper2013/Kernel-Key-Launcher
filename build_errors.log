@@ -1,0 +1,11 @@
+src\main\java\cn\lycreeper\ui\dialogs\ProfileEditDialog.java:24: 错误: 找不到符号
+    private final LaunchProfileManager manager = LaunchProfileManager.get();
+                  ^
+  符号:   类 LaunchProfileManager
+  位置: 类 ProfileEditDialog
+src\main\java\cn\lycreeper\ui\dialogs\ProfileEditDialog.java:24: 错误: 找不到符号
+    private final LaunchProfileManager manager = LaunchProfileManager.get();
+                                                 ^
+  符号:   变量 LaunchProfileManager
+  位置: 类 ProfileEditDialog
+2 个错误

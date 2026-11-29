@@ -2,6 +2,7 @@ package cn.lycreeper.ui;
 
 import cn.lycreeper.core.LauncherConfig;
 import cn.lycreeper.launch.GameLauncher;
+import cn.lycreeper.ui.panels.CoopPanel;
 import cn.lycreeper.ui.panels.DownloadPanel;
 import cn.lycreeper.ui.panels.KnowledgePanel;
 import cn.lycreeper.ui.panels.LauncherPanel;
@@ -24,10 +25,10 @@ import java.util.List;
 /** 主窗口：自绘标题栏 + 胶囊导航 + 内容区。 */
 public class MainWindow extends JFrame {
 
-    private static final String[] PAGE_KEYS = {"launch", "download", "magazine", "thanks", "settings"};
-    private static final String[] PAGE_NAMES = {"启动", "下载", "杂志", "鸣谢", "设置"};
+    private static final String[] PAGE_KEYS = {"launch", "coop", "download", "magazine", "thanks", "settings"};
+    private static final String[] PAGE_NAMES = {"启动", "联机", "下载", "杂志", "鸣谢", "设置"};
     private static final UiKit.NavGlyph[] PAGE_ICONS = {
-            UiKit.NavGlyph.PLAY, UiKit.NavGlyph.DOWNLOAD,
+            UiKit.NavGlyph.PLAY, UiKit.NavGlyph.CONNECT, UiKit.NavGlyph.DOWNLOAD,
             UiKit.NavGlyph.BOOK, UiKit.NavGlyph.HEART, UiKit.NavGlyph.GEAR
     };
 
@@ -102,10 +103,11 @@ public class MainWindow extends JFrame {
         LauncherPanel launcherPanel = new LauncherPanel();
         launcherPanel.setPageNavigator(this::navigateToPage);
         contentPanel.add(launcherPanel, PAGE_KEYS[0]);
-        contentPanel.add(new DownloadPanel(), PAGE_KEYS[1]);
-        contentPanel.add(new KnowledgePanel(), PAGE_KEYS[2]);
-        contentPanel.add(new ThanksPanel(), PAGE_KEYS[3]);
-        contentPanel.add(new SettingsPanel(), PAGE_KEYS[4]);
+        contentPanel.add(new CoopPanel(), PAGE_KEYS[1]);
+        contentPanel.add(new DownloadPanel(), PAGE_KEYS[2]);
+        contentPanel.add(new KnowledgePanel(), PAGE_KEYS[3]);
+        contentPanel.add(new ThanksPanel(), PAGE_KEYS[4]);
+        contentPanel.add(new SettingsPanel(), PAGE_KEYS[5]);
 
         // 页面切换时在 contentPanel 上方盖一层旧页面快照并淡出，
         // 形成 PCL 风格的交叉淡入淡出过渡。

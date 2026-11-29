@@ -2023,7 +2023,7 @@ public final class UiKit {
     // ==================== 标题栏导航 ====================
 
     public enum NavGlyph {
-        PLAY, DOWNLOAD, BOOK, HEART, GEAR
+        PLAY, DOWNLOAD, BOOK, HEART, GEAR, CONNECT
     }    /** 标题栏胶囊导航按钮，选中状态由 client property "nav.selected" 控制。 */
     public static JButton navButton(String text, NavGlyph glyph) {
         return new NavButton(text, glyph);
@@ -2181,6 +2181,14 @@ public final class UiKit {
                         g2.drawLine(Math.round(9 + cos * 5.8f), Math.round(9 + sin * 5.8f),
                                 Math.round(9 + cos * 7.6f), Math.round(9 + sin * 7.6f));
                     }
+                }
+                case CONNECT -> {
+                    // 联机：左右两个节点 + 中间一条连线
+                    g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND,
+                            BasicStroke.JOIN_ROUND));
+                    g2.drawLine(6, 9, 12, 9);
+                    g2.draw(new java.awt.geom.Ellipse2D.Float(2.2f, 5.2f, 3.6f, 3.6f));
+                    g2.draw(new java.awt.geom.Ellipse2D.Float(12.2f, 5.2f, 3.6f, 3.6f));
                 }
                 default -> {
                 }

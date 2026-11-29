@@ -1,0 +1,106 @@
+<!-- KKMCL 自定义主页示例，改完保存再点「重新加载」 -->
+<!--
+  可用标签：
+  布局 panel / column / row / card / center / space / divider
+  文字 text / heading / subtitle / code / quote / html / pill / kbd
+  媒体 image / imageUrl / avatar / icon
+  交互 button / link / action / input / checkbox / combo / progress / log
+  数据 clock / memory / version
+-->
+<panel padding="2">
+
+  <row>
+    <heading size="20">欢迎回来</heading>
+    <space width="1"/>
+    <pill color="#374151" fill="#E5E7EB">KKMCL</pill>
+  </row>
+  <space height="4"/>
+  <subtitle>右栏内容由这份布局决定，放自己想要的卡片就行</subtitle>
+  <space height="10"/>
+  <divider/>
+  <space height="10"/>
+
+  <card>
+    <text bold="true" size="14">快捷入口</text>
+    <space height="6"/>
+    <row>
+      <button text="Modrinth" href="https://modrinth.com"/>
+      <space width="1"/>
+      <button text="项目主页" href="https://github.com/LYCreeper2013/Kernel-Key-Launcher"/>
+      <space width="1"/>
+      <button text="问题反馈" href="https://github.com/LYCreeper2013/Kernel-Key-Launcher/issues"/>
+    </row>
+    <space height="4"/>
+    <row>
+      <action do="settings" text="打开设置"/>
+      <space width="1"/>
+      <action do="download" text="去下载"/>
+      <space width="1"/>
+      <action do="folder" text="打开 Kernel"/>
+    </row>
+  </card>
+
+  <space height="10"/>
+
+  <card>
+    <text bold="true" size="14">运行状态</text>
+    <space height="6"/>
+    <row>
+      <clock/>
+      <space width="2"/>
+      <memory/>
+      <space width="2"/>
+      <version/>
+    </row>
+    <space height="8"/>
+    <text size="12">界面缩放</text>
+    <progress value="60"/>
+  </card>
+
+  <space height="10"/>
+
+  <card>
+    <text bold="true" size="14">小部件</text>
+    <space height="6"/>
+    <row>
+      <icon glyph="gear" size="16"/>
+      <space width="1"/>
+      <text size="12">齿轮</text>
+      <space width="2"/>
+      <icon glyph="download" size="16"/>
+      <space width="1"/>
+      <text size="12">下载</text>
+      <space width="2"/>
+      <kbd>Ctrl</kbd>
+      <space width="1"/>
+      <kbd>Enter</kbd>
+    </row>
+    <space height="6"/>
+    <quote>日志里的错误会直接显示在下面，方便对照</quote>
+    <space height="6"/>
+    <checkbox bind="showGameLog">把游戏日志同步到日志区</checkbox>
+    <space height="4"/>
+    <row>
+      <text size="12">离线玩家名</text>
+      <space width="2"/>
+      <input bind="offlineUsername" hint="写一个名字"/>
+    </row>
+    <space height="4"/>
+    <row>
+      <text size="12">收藏的版本</text>
+      <space width="2"/>
+      <combo items="最新正式版,最新快照,指定版本" selected="最新正式版"/>
+    </row>
+  </card>
+
+  <space height="10"/>
+  <divider/>
+  <space height="10"/>
+
+  <!-- 本地图片示例：把文件放进 Kernel 再取消注释 -->
+  <!-- <image src="logo.png" width="120" height="120"/> -->
+  <!-- 玩家头像：写 uuid 或名字 -->
+  <!-- <avatar uuid="Notch" size="48"/> -->
+
+  <log/>
+</panel>

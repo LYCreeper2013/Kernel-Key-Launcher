@@ -106,6 +106,10 @@ public final class LauncherConfig {
     /** 自定义布局文件（.xaml / .xml）路径 */
     private String customHomeXaml = "";
 
+    // ---- 联机（陶瓦） ----
+    /** 联机时用的玩家名，空串就用离线登录名 */
+    private String coopPlayerName = "";
+
     // ---- 下载 ----
     private Mirror downloadMirror = Mirror.OFFICIAL;
     private int downloadThreads = Math.max(4, Math.min(16, Runtime.getRuntime().availableProcessors() * 2));
@@ -248,6 +252,9 @@ public final class LauncherConfig {
         musicVolume = clamp(musicVolume, 0, 100);
         if (customHomeXaml == null) {
             customHomeXaml = "";
+        }
+        if (coopPlayerName == null) {
+            coopPlayerName = "";
         }
     }
 
@@ -523,6 +530,18 @@ public final class LauncherConfig {
 
     public void setCustomHomeXaml(String customHomeXaml) {
         this.customHomeXaml = customHomeXaml == null ? "" : customHomeXaml.trim();
+    }
+
+    // ---- 联机 ----
+
+    /** 联机玩家名，空串时用离线登录名 */
+    public String getCoopPlayerName() {
+        String name = coopPlayerName == null ? "" : coopPlayerName.trim();
+        return name.isEmpty() ? getOfflineUsername() : name;
+    }
+
+    public void setCoopPlayerName(String coopPlayerName) {
+        this.coopPlayerName = coopPlayerName == null ? "" : coopPlayerName.trim();
     }
 
     public String getAccentColor() {

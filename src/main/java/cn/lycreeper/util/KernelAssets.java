@@ -55,6 +55,7 @@ public final class KernelAssets {
                         背景图：png / jpg / bmp / gif
                         音乐  ：wav / au / aiff / mp3
                         主页  ：xaml / xml，示例见 home.xaml
+                        联机  ：陶瓦由联机页自动下载到 terracotta 子目录，不用手动放
 
                         子文件夹会被忽略，放在这一层就好。
                         """, StandardCharsets.UTF_8);

@@ -61,7 +61,18 @@ public final class LauncherPaths {
                     .getCodeSource().getLocation().toURI());
             Path dir = Files.isDirectory(self) ? self : self.getParent();
             if (dir != null) {
-                return dir.toAbsolutePath();
+                Path normalized = dir.toAbsolutePath().normalize();
+                // Maven/IDEA 跑源码时是 <项目>/target/classes，退到项目根，
+                // 免得 Kernel 被建在 target 里
+                if (normalized.getFileName() != null
+                        && "classes".equals(normalized.getFileName().toString())
+                        && normalized.getParent() != null
+                        && normalized.getParent().getFileName() != null
+                        && "target".equals(normalized.getParent().getFileName().toString())
+                        && normalized.getParent().getParent() != null) {
+                    return normalized.getParent().getParent();
+                }
+                return normalized;
             }
         } catch (Exception ignored) {
             // 取不到就用工作目录

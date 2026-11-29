@@ -344,7 +344,7 @@ public class ThanksPanel extends JPanel {
         copyrightLabel.setForeground(UiKit.MUTED);
         copyrightLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel versionLabel = new JLabel("KKMCL - Minecraft 启动器  v1.1.0", SwingConstants.CENTER);
+        JLabel versionLabel = new JLabel("KKMCL - Minecraft 启动器  v1.3.0", SwingConstants.CENTER);
         versionLabel.setFont(UiKit.TINY_FONT);
         versionLabel.setForeground(UiKit.MUTED);
         versionLabel.setAlignmentX(Component.CENTER_ALIGNMENT);

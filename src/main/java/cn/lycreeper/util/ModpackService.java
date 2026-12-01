@@ -22,6 +22,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -74,10 +79,32 @@ public class ModpackService {
         public String datePublished;
         public String dateUpdated;
         public String source;
+        /** 麦块开放 API 提供的中文标题 */
+        public String titleZh = "";
+        /** 麦块开放 API 提供的中文简介 */
+        public String descriptionZh = "";
+
+        /** 界面上显示的名称：有中文标题就用中文 */
+        public String getDisplayTitle() {
+            return titleZh == null || titleZh.isBlank() ? title : titleZh;
+        }
+
+        /** 中文标题与原名不同时，把原名作为副标题 */
+        public String getAltTitle() {
+            if (titleZh == null || titleZh.isBlank()) {
+                return "";
+            }
+            return titleZh.equalsIgnoreCase(title) ? "" : title;
+        }
+
+        public String getDisplayDescription() {
+            return descriptionZh == null || descriptionZh.isBlank() ? description : descriptionZh;
+        }
 
         public String getShortDescription() {
-            if (description == null || description.isEmpty()) return "暂无描述";
-            String shortDesc = description.length() > 100 ? description.substring(0, 100) + "..." : description;
+            String source = getDisplayDescription();
+            if (source == null || source.isEmpty()) return "暂无描述";
+            String shortDesc = source.length() > 100 ? source.substring(0, 100) + "..." : source;
             return shortDesc.replace("\n", " ");
         }
 
@@ -262,8 +289,63 @@ public class ModpackService {
 
     // ========== 下载和安装整合包 ==========
 
-    private CompletableFuture<Path> downloadFileWithRetry(String url, Path savePath, Consumer<DownloadProgress> progressCallback, int maxRetries) {
-        return CompletableFuture.supplyAsync(() -> {
+    /**
+     * 整合包文件下载线程池。
+     *
+     * <p>整合包动辄上百个依赖，逐个下载时网络往返占了大头，
+     * 这里用固定大小的池并发拉取，并发度不宜过高：
+     * CDN 对同一 IP 的并发连接有限制，6 个左右既能压满带宽又不至于被限速。</p>
+     */
+    private static final int MODPACK_DOWNLOAD_THREADS = 6;
+
+    private static final ExecutorService MODPACK_DOWNLOAD_POOL =
+            Executors.newFixedThreadPool(MODPACK_DOWNLOAD_THREADS, new ThreadFactory() {
+                private final AtomicInteger counter = new AtomicInteger();
+
+                @Override
+                public Thread newThread(Runnable runnable) {
+                    Thread thread = new Thread(runnable,
+                            "kkmcl-modpack-" + counter.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+
+    /** 下载线程池的大小，界面提示用 */
+    public static int downloadThreadCount() {
+        return MODPACK_DOWNLOAD_THREADS;
+    }
+
+    /**
+     * 安装编排线程池。
+     *
+     * <p>与下载池分开的原因：编排流程里会等待下载完成，
+     * 若两者共用同一个固定大小的池，等待中的任务会占着线程不放，
+     * 下载任务排不上队，最终互相等待。这里用虚拟线程，
+     * 等待期间不霸占平台线程。</p>
+     */
+    private static final ExecutorService MODPACK_INSTALL_POOL =
+            Executors.newVirtualThreadPerTaskExecutor();
+
+    /**
+     * 带重试的下载。
+     *
+     * <p>运行在整合包专用线程池上，而不是默认的 ForkJoinPool：
+     * 后者并行度等于 CPU 核数，几个大文件就能把线程占满，
+     * 后续任务只能排队。</p>
+     */
+    private CompletableFuture<Path> downloadFileWithRetry(String url, Path savePath,
+                                                          Consumer<DownloadProgress> progressCallback,
+                                                          int maxRetries) {
+        return downloadFileWithRetry(url, savePath, progressCallback, maxRetries, null);
+    }
+
+    private CompletableFuture<Path> downloadFileWithRetry(String url, Path savePath,
+                                                          Consumer<DownloadProgress> progressCallback,
+                                                          int maxRetries,
+                                                          CompletableFuture<Path> inFlight) {
+        CompletableFuture<Path> future = new CompletableFuture<>();
+        MODPACK_DOWNLOAD_POOL.execute(() -> {
             Exception lastException = null;
 
             for (int retry = 0; retry < maxRetries; retry++) {
@@ -320,7 +402,8 @@ public class ModpackService {
                         throw new IOException("下载的文件为空");
                     }
 
-                    return savePath;
+                    future.complete(savePath);
+                    return;
 
                 } catch (Exception e) {
                     lastException = e;
@@ -330,10 +413,140 @@ public class ModpackService {
                 }
             }
 
-            throw new RuntimeException("下载失败，已重试 " + maxRetries + " 次: " + lastException.getMessage(), lastException);
+            String reason = lastException == null ? "未知原因" : lastException.getMessage();
+            future.completeExceptionally(
+                    new RuntimeException("下载失败，已重试 " + maxRetries + " 次: " + reason, lastException));
         });
+        return future;
     }
 
+    /**
+     * 并发下载一批文件，全部结束后返回统计。
+     *
+     * <p>提交顺序不影响结果；单个文件失败只记失败，不中断其它任务。
+     * 已存在的文件直接跳过，不重复下载。</p>
+     *
+     * @param items       待下载项（url 与目标路径）
+     * @param logCallback 日志回调
+     * @param onProgress  每完成一个文件回调一次（已完成数，总数）
+     */
+    private DownloadBatchResult downloadAll(List<DownloadItem> items,
+                                            Consumer<String> logCallback,
+                                            java.util.function.BiConsumer<Integer, Integer> onProgress) {
+        DownloadBatchResult result = new DownloadBatchResult();
+        if (items == null || items.isEmpty()) {
+            return result;
+        }
+
+        // 先分出「已存在」与「要下载」两批，进度分母要先定下来，
+        // 否则回调可能早于计数器赋值，进度会算错
+        List<DownloadItem> pending = new ArrayList<>();
+        for (DownloadItem item : items) {
+            if (item.destPath != null && Files.isRegularFile(item.destPath)) {
+                result.skipped++;
+            } else {
+                pending.add(item);
+            }
+        }
+        result.toDownload = pending.size();
+
+        if (pending.isEmpty()) {
+            logCallback.accept("所有文件已存在，跳过下载");
+            return result;
+        }
+
+        List<CompletableFuture<Path>> futures = new ArrayList<>();
+        // 并发完成顺序不定，进度只往前走，避免进度条回跳
+        final int alreadyDone = result.skipped;
+        AtomicInteger lastReported = new AtomicInteger(alreadyDone);
+        if (onProgress != null && alreadyDone > 0) {
+            // 有跳过项时先把起点报上去，否则进度会从 0 直接跳到后面
+            onProgress.accept(alreadyDone, result.total());
+        }
+
+        for (DownloadItem item : pending) {
+            futures.add(downloadFileWithRetry(item.url, item.destPath, null, 2)
+                    .handle((path, error) -> {
+                        if (error == null) {
+                            result.success.incrementAndGet();
+                            logCallback.accept("[完成] " + item.name);
+                        } else {
+                            result.failed.incrementAndGet();
+                            logCallback.accept("[失败] " + item.name + " - " + describeError(error));
+                        }
+                        if (onProgress != null) {
+                            // 完成数 + 跳过数 才是真正的进度，否则有跳过项时永远到不了 100%
+                            int finished = result.finished(alreadyDone);
+                            if (finished > lastReported.getAndSet(finished)) {
+                                onProgress.accept(finished, result.total());
+                            }
+                        }
+                        return path;
+                    }));
+        }
+
+        logCallback.accept("并发下载 " + futures.size() + " 个文件（"
+                + MODPACK_DOWNLOAD_THREADS + " 个线程）");
+        try {
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        } catch (Exception ignored) {
+            // 单个任务的异常已经在 handle 里吃掉，这里只防御性包一层
+        }
+        return result;
+    }
+
+    /** 单个待下载文件 */
+    private static final class DownloadItem {
+        private final String url;
+        private final Path destPath;
+        private final String name;
+
+        private DownloadItem(String url, Path destPath, String name) {
+            this.url = url;
+            this.destPath = destPath;
+            this.name = name;
+        }
+    }
+
+    /** 批量下载的统计结果 */
+    private static final class DownloadBatchResult {
+        private final AtomicInteger success = new AtomicInteger();
+        private final AtomicInteger failed = new AtomicInteger();
+        private volatile int skipped;
+        /** 实际提交下载的文件数 */
+        private volatile int toDownload;
+
+        /** 已完成数（成功 + 失败 + 跳过） */
+        private int finished(int skippedCount) {
+            return success.get() + failed.get() + skippedCount;
+        }
+
+        /** 进度分母：待下载数 + 已跳过数 */
+        private int total() {
+            return toDownload + skipped;
+        }
+
+        private String summary() {
+            return "成功 " + success.get() + ", 跳过 " + skipped + ", 失败 " + failed.get();
+        }
+    }
+
+    /** 把异常信息压成一行，便于写日志 */
+    private static String describeError(Throwable error) {
+        Throwable cause = error;
+        if (error instanceof java.util.concurrent.CompletionException && error.getCause() != null) {
+            cause = error.getCause();
+        }
+        String message = cause.getMessage();
+        return message == null || message.isBlank() ? cause.getClass().getSimpleName() : message;
+    }
+
+    /**
+     * 异步安装整合包。
+     *
+     * <p>整个流程跑在编排池上，其中的下载步骤交给下载池并发执行，
+     * 调用方拿到的 future 在全部完成后才结束，界面不必阻塞等待。</p>
+     */
     public CompletableFuture<Void> installModpackAsync(String slug, String versionId,
                                                        Consumer<String> logCallback,
                                                        Consumer<Integer> progressCallback) {
@@ -467,7 +680,7 @@ public class ModpackService {
                 e.printStackTrace();
                 throw new RuntimeException("安装失败: " + e.getMessage(), e);
             }
-        });
+        }, MODPACK_INSTALL_POOL);
     }
 
     public CompletableFuture<Void> installModpackAsync(String slug,
@@ -637,22 +850,20 @@ public class ModpackService {
 
         JsonArray files = json.getAsJsonArray("files");
 
-        int total = files.size();
-        int processed = 0;
-        int successCount = 0;
-        int skipCount = 0;
-        int failCount = 0;
-
-        logCallback.accept("需要处理 " + total + " 个文件");
+        // 第二遍并发下载后的统计在下面汇总，这里不用预先声明计数器
+        logCallback.accept("需要处理 " + files.size() + " 个文件");
         logCallback.accept("MOD安装目录: " + modsDir.toString());
         logCallback.accept("Config安装目录: " + configDir.toString());
+
+        // 第一遍只做分类与目录准备，把要下的文件收集起来，不做 IO 等待
+        List<DownloadItem> downloads = new ArrayList<>();
+        int localCopied = 0;
 
         for (JsonElement fileElem : files) {
             JsonObject fileObj;
             try {
                 fileObj = fileElem.getAsJsonObject();
             } catch (Exception e) {
-                processed++;
                 continue;
             }
 
@@ -664,7 +875,6 @@ public class ModpackService {
             boolean isScript = path.startsWith("scripts/") || path.contains("/scripts/");
 
             if (!isMod && !isConfig && !isScript) {
-                processed++;
                 continue;
             }
 
@@ -688,54 +898,43 @@ public class ModpackService {
                 destPath = scriptsDir.resolve(relativePath);
                 Files.createDirectories(destPath.getParent());
             } else {
-                processed++;
                 continue;
             }
 
             String downloadUrl = extractDownloadUrl(fileObj, logCallback, fileName);
 
             if (downloadUrl != null && !downloadUrl.isEmpty()) {
-                if (!Files.exists(destPath)) {
-                    logCallback.accept("下载文件: " + fileName + " -> " + destPath);
-                    try {
-                        downloadFileWithRetry(downloadUrl, destPath, null, 2).get();
-                        logCallback.accept("[完成] 下载完成: " + fileName);
-                        successCount++;
-                    } catch (Exception e) {
-                        logCallback.accept("[失败] 下载失败: " + fileName + " - " + e.getMessage());
-                        failCount++;
-                    }
-                } else {
-                    logCallback.accept("文件已存在，跳过: " + fileName);
-                    skipCount++;
-                }
+                downloads.add(new DownloadItem(downloadUrl, destPath, fileName));
             } else {
-                // 尝试从本地已解压的文件复制
+                // 没有下载链接的，尝试从解压出来的目录里复制
                 Path localFile = modpackDir.resolve(path);
                 if (Files.exists(localFile)) {
-                    logCallback.accept("从本地复制: " + fileName);
                     try {
                         Files.createDirectories(destPath.getParent());
                         Files.copy(localFile, destPath, StandardCopyOption.REPLACE_EXISTING);
-                        successCount++;
+                        localCopied++;
                     } catch (Exception e) {
                         logCallback.accept("[失败] 复制失败: " + fileName + " - " + e.getMessage());
-                        failCount++;
                     }
                 } else {
                     logCallback.accept("跳过 (无有效下载链接): " + fileName);
-                    skipCount++;
                 }
-            }
-
-            processed++;
-            if (total > 0) {
-                int percent = 76 + (processed * 13 / total);
-                progressCallback.accept(Math.min(percent, 89));
             }
         }
 
-        logCallback.accept("依赖处理完成: 成功 " + successCount + ", 跳过 " + skipCount + ", 失败 " + failCount);
+        // 第二遍并发下载，进度按完成数推进
+        final int totalDownloads = Math.max(downloads.size(), 1);
+        DownloadBatchResult batch = downloadAll(downloads, logCallback, (finished, ignored) -> {
+            int percent = 76 + (int) Math.round(finished * 13.0 / totalDownloads);
+            progressCallback.accept(Math.min(percent, 89));
+        });
+
+        int successCount = batch.success.get() + localCopied;
+        int skipCount = batch.skipped;
+        int failCount = batch.failed.get();
+
+        logCallback.accept("依赖处理完成: " + batch.summary()
+                + (localCopied > 0 ? "（另有 " + localCopied + " 个从本地复制）" : ""));
     }
 
     /**

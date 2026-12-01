@@ -391,6 +391,16 @@ public final class LauncherConfig {
         this.theme = theme == null || theme.isBlank() ? "LIGHT" : theme.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
+    /** 是否深色主题，等价于 getTheme() 是 DARK */
+    public boolean isDarkMode() {
+        return "DARK".equalsIgnoreCase(theme);
+    }
+
+    /** 切换深浅主题，只是写字段，界面刷新由调用方负责 */
+    public void setDarkMode(boolean dark) {
+        setTheme(dark ? "DARK" : "LIGHT");
+    }
+
     public int getLauncherWidth() {
         return launcherWidth;
     }

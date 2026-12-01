@@ -7,16 +7,22 @@
   交互 button / link / action / input / checkbox / combo / progress / log
   数据 clock / memory / version
 -->
-<panel padding="2">
 
+<panel padding="2">
+  <card>
+    <clock/>
+    <space width="4"/>
+    <button text="金币！！！" href="https://ifdian.net/a/LYCreeper"/>
+  </card>
   <row>
     <heading size="20">欢迎回来</heading>
     <space width="1"/>
     <pill color="#374151" fill="#E5E7EB">KKMCL</pill>
   </row>
   <space height="4"/>
-  <subtitle>右栏内容由这份布局决定，放自己想要的卡片就行</subtitle>
-  <space height="10"/>
+  
+  
+
   <divider/>
   <space height="10"/>
 
@@ -59,39 +65,6 @@
 
   <space height="10"/>
 
-  <card>
-    <text bold="true" size="14">小部件</text>
-    <space height="6"/>
-    <row>
-      <icon glyph="gear" size="16"/>
-      <space width="1"/>
-      <text size="12">齿轮</text>
-      <space width="2"/>
-      <icon glyph="download" size="16"/>
-      <space width="1"/>
-      <text size="12">下载</text>
-      <space width="2"/>
-      <kbd>Ctrl</kbd>
-      <space width="1"/>
-      <kbd>Enter</kbd>
-    </row>
-    <space height="6"/>
-    <quote>日志里的错误会直接显示在下面，方便对照</quote>
-    <space height="6"/>
-    <checkbox bind="showGameLog">把游戏日志同步到日志区</checkbox>
-    <space height="4"/>
-    <row>
-      <text size="12">离线玩家名</text>
-      <space width="2"/>
-      <input bind="offlineUsername" hint="写一个名字"/>
-    </row>
-    <space height="4"/>
-    <row>
-      <text size="12">收藏的版本</text>
-      <space width="2"/>
-      <combo items="最新正式版,最新快照,指定版本" selected="最新正式版"/>
-    </row>
-  </card>
 
   <space height="10"/>
   <divider/>

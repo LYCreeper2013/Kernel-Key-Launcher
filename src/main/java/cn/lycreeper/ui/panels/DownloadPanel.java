@@ -18,6 +18,7 @@ import java.awt.Window;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -27,6 +28,7 @@ import java.util.Set;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -59,10 +61,12 @@ import javax.swing.event.DocumentListener;
 
 import cn.lycreeper.core.Async;
 import cn.lycreeper.core.LauncherConfig;
+import cn.lycreeper.core.LauncherPaths;
 import cn.lycreeper.ui.UiKit;
 import cn.lycreeper.ui.VersionEvents;
 import cn.lycreeper.ui.dialogs.InstallGameDialog;
 import cn.lycreeper.ui.dialogs.ModDownloadDialog;
+import cn.lycreeper.util.MinekuaiService;
 import cn.lycreeper.util.ModpackService;
 import cn.lycreeper.util.ModpackService.ModpackInfo;
 import cn.lycreeper.util.ModpackService.ModpackVersion;
@@ -77,11 +81,6 @@ public class DownloadPanel extends JPanel {
     // ========== 颜色主题（PCL 调色板，见 UiKit） ==========
     //
     // 只缓存中性色，主题色直接读 UiKit 字段
-    private static final Color SUCCESS_COLOR = UiKit.SUCCESS;
-    private static final Color DANGER_COLOR = UiKit.DANGER;
-    private static final Color BG_COLOR = UiKit.BG;
-    private static final Color CARD_BG = UiKit.CARD_BG;
-    private static final Color BORDER_COLOR = UiKit.BORDER;
     private static final Font LABEL_FONT = UiKit.LABEL_FONT;
     private static final Font BOLD_FONT = UiKit.BOLD_FONT;
     private static final Font TITLE_FONT = UiKit.TITLE_FONT;
@@ -117,6 +116,9 @@ public class DownloadPanel extends JPanel {
     // 模组标签页组件
     private JTextField modNameField;
     private JButton searchButton;
+    /** 模组下载到哪个版本：null 项表示游戏根目录 */
+    private JComboBox<TargetOption> modTargetVersionCombo;
+    private JLabel modTargetHintLabel;
     private JList<ModSearchResult> modList;
     private DefaultListModel<ModSearchResult> modListModel;
     private JPanel modLoadingOverlay;
@@ -136,6 +138,9 @@ public class DownloadPanel extends JPanel {
     private JComboBox<String> resourceTypeCombo; // 资源包/光影筛选
     private JTextField resourceSearchField;
     private JButton resourceSearchButton;
+    /** 资源下载到哪个版本：null 项表示游戏根目录 */
+    private JComboBox<TargetOption> resourceTargetVersionCombo;
+    private JLabel resourceTargetHintLabel;
     private JList<ModrinthService.ModSearchResult> resourceList;
     private DefaultListModel<ModrinthService.ModSearchResult> resourceListModel;
     private JScrollPane resourceScrollPane;
@@ -145,6 +150,8 @@ public class DownloadPanel extends JPanel {
 
     // 服务
     private ModrinthService modrinthService;
+    /** 麦块开放 API：只用来补中文标题与简介 */
+    private final MinekuaiService minekuaiService = new MinekuaiService();
     private ModpackService modpackService;
     private String modpackServiceDir;
     private boolean isLoadingVersions = false;
@@ -178,7 +185,7 @@ public class DownloadPanel extends JPanel {
 
     public DownloadPanel() {
         setLayout(new BorderLayout());
-        setBackground(BG_COLOR);
+        setBackground(UiKit.BG);
 
         applyGameDir();
         modrinthService = new ModrinthService();
@@ -203,6 +210,112 @@ public class DownloadPanel extends JPanel {
         refreshInstalledVersions();
     }
 
+    // ========== 下载目标版本 ==========
+
+    /**
+     * 往「下载到」下拉框里填已安装版本。
+     *
+     * <p>第一项是「游戏根目录」，用于未开启版本隔离的情况；其余为各已安装版本。
+     * 刷新时尽量保留用户原来的选择。</p>
+     */
+    private void refreshTargetVersionCombos(List<VersionManager.InstalledVersion> versions) {
+        fillTargetCombo(modTargetVersionCombo, versions);
+        fillTargetCombo(resourceTargetVersionCombo, versions);
+        // 下拉框内容变了，提示里的路径也要跟着更新
+        updateModTargetHint();
+        updateResourceTargetHint();
+    }
+
+    private void fillTargetCombo(JComboBox<TargetOption> combo,
+                                 List<VersionManager.InstalledVersion> versions) {
+        if (combo == null) {
+            return;
+        }
+        TargetOption previous = combo.getSelectedItem() instanceof TargetOption option
+                ? option : null;
+
+        DefaultComboBoxModel<TargetOption> model = new DefaultComboBoxModel<>();
+        model.addElement(TargetOption.rootEntry());
+        for (VersionManager.InstalledVersion version : versions) {
+            model.addElement(TargetOption.of(version));
+        }
+        combo.setModel(model);
+
+        // 优先恢复上次选择，其次选配置里的当前版本，最后退回根目录
+        String wanted = previous == null ? LauncherConfig.get().getLastVersion() : previous.id();
+        for (int i = 0; i < combo.getItemCount(); i++) {
+            TargetOption item = combo.getItemAt(i);
+            if (item != null && !item.rootDir() && item.id().equals(wanted)) {
+                combo.setSelectedIndex(i);
+                return;
+            }
+        }
+        combo.setSelectedIndex(0);
+    }
+
+    /** 下拉框里的一项：根目录或某个已安装版本 */
+    private record TargetOption(String id, String label, boolean rootDir) {
+
+        static TargetOption rootEntry() {
+            return new TargetOption("", "游戏根目录（不指定版本）", true);
+        }
+
+        static TargetOption of(VersionManager.InstalledVersion version) {
+            return new TargetOption(version.id,
+                    version.displayName() + "　(" + version.id + ")", false);
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    /**
+     * 目标版本对应的实际目录。
+     *
+     * <p>选了具体版本就落到 {@code versions/<版本名>}，与是否开启版本隔离无关——
+     * 用户明确指定了版本，就按版本目录算。选择根目录则用游戏根目录。</p>
+     */
+    private Path targetRoot(TargetOption target) {
+        if (target == null || target.rootDir() || target.id().isBlank()) {
+            return gameDir;
+        }
+        return LauncherPaths.isolatedGameDir(gameDir, target.id());
+    }
+
+    /** 选了具体版本但没开版本隔离时，提醒一次游戏可能读不到 */
+    private void warnIfIsolationOff(TargetOption target) {
+        if (target == null || target.rootDir() || target.id().isBlank()) {
+            return;
+        }
+        if (!LauncherConfig.get().isVersionIsolation()) {
+            addLog("提示：未开启版本隔离，游戏读取的是根目录；"
+                    + "如需让这个版本用上该文件，请在设置中开启版本隔离");
+        }
+    }
+
+    /** 给下拉框套一个能显示版本名的渲染器 */
+    private void styleTargetCombo(JComboBox<TargetOption> combo) {
+        UiKit.styleComboBox(combo);
+        combo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value,
+                                                          int index, boolean isSelected,
+                                                          boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                setBorder(new EmptyBorder(4, 8, 4, 8));
+                setFont(UiKit.LABEL_FONT);
+                setBackground(isSelected ? UiKit.PRIMARY_PALE : UiKit.CARD_BG);
+                setForeground(UiKit.TEXT);
+                if (value instanceof TargetOption option) {
+                    setText(option.label());
+                }
+                return this;
+            }
+        });
+    }
+
     /** 懒创建整合包服务；游戏目录变化后自动换成新目录。 */
     private ModpackService modpackService() {
         String dir = gameDir.toString();
@@ -222,6 +335,8 @@ public class DownloadPanel extends JPanel {
             }
             installedIds.clear();
             installedIds.addAll(ids);
+            // 下载目标版本下拉框跟着刷新
+            refreshTargetVersionCombos(versions);
             if (releaseVersionList == null) {
                 return;
             }
@@ -393,24 +508,24 @@ public class DownloadPanel extends JPanel {
     // ========== Minecraft 版本标签页 ==========
     private JPanel createMinecraftTab() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(BG_COLOR);
+        panel.setBackground(UiKit.BG);
         panel.setBorder(BorderFactory.createEmptyBorder(UiKit.PAGE_PADDING,
                 UiKit.PAGE_PADDING, UiKit.PAGE_PADDING, UiKit.PAGE_PADDING));
 
         JScrollPane scrollPane = new JScrollPane();
         UiKit.styleScrollPane(scrollPane);
-        scrollPane.getViewport().setBackground(BG_COLOR);
+        scrollPane.getViewport().setBackground(UiKit.BG);
         scrollPane.getVerticalScrollBar().setUnitIncrement(18);
 
         JPanel container = new JPanel(new BorderLayout());
-        container.setBackground(BG_COLOR);
+        container.setBackground(UiKit.BG);
 
         globalLoadingOverlay = createLoadingOverlay("加载版本列表中...");
         container.add(globalLoadingOverlay, BorderLayout.CENTER);
 
         versionContentPanel = new JPanel();
         versionContentPanel.setLayout(new BoxLayout(versionContentPanel, BoxLayout.Y_AXIS));
-        versionContentPanel.setBackground(BG_COLOR);
+        versionContentPanel.setBackground(UiKit.BG);
         versionContentPanel.setBorder(new EmptyBorder(0, 0, 0, 0));
         versionContentPanel.setVisible(false);
 
@@ -467,7 +582,7 @@ public class DownloadPanel extends JPanel {
     private JScrollPane createListScrollPane(JList<?> list) {
         JScrollPane scrollPane = new JScrollPane(list);
         UiKit.styleScrollPane(scrollPane);
-        scrollPane.getViewport().setBackground(CARD_BG);
+        scrollPane.getViewport().setBackground(UiKit.CARD_BG);
         scrollPane.setBorder(new EmptyBorder(0, 0, 0, 0));
         scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
@@ -491,7 +606,7 @@ public class DownloadPanel extends JPanel {
 
     /** 版本列表上方的搜索 / 过滤栏。 */
     private JPanel createVersionFilterBar() {
-        UiKit.RoundedPanel bar = new UiKit.RoundedPanel(CARD_BG, 10, BORDER_COLOR, 1);
+        UiKit.RoundedPanel bar = new UiKit.RoundedPanel(UiKit.CARD_BG, 10, UiKit.BORDER, 1);
         bar.setLayout(new BorderLayout(10, 0));
         bar.setBorder(new EmptyBorder(9, 14, 9, 12));
 
@@ -554,14 +669,14 @@ public class DownloadPanel extends JPanel {
     }
 
     private JPanel createCollapsibleCard(String title, boolean defaultExpanded) {
-        UiKit.RoundedPanel card = new UiKit.RoundedPanel(CARD_BG, 12, BORDER_COLOR, 1);
+        UiKit.RoundedPanel card = new UiKit.RoundedPanel(UiKit.CARD_BG, 12, UiKit.BORDER, 1);
         card.setLayout(new BorderLayout());
         card.setAlignmentX(LEFT_ALIGNMENT);
 
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
         header.setBorder(new CompoundBorder(
-                new MatteBorder(0, 0, 1, 0, BORDER_COLOR),
+                new MatteBorder(0, 0, 1, 0, UiKit.BORDER),
                 new EmptyBorder(10, 16, 10, 14)
         ));
 
@@ -591,7 +706,7 @@ public class DownloadPanel extends JPanel {
         header.add(arrowLabel, BorderLayout.EAST);
 
         JPanel content = new JPanel(new BorderLayout());
-        content.setBackground(CARD_BG);
+        content.setBackground(UiKit.CARD_BG);
         content.setVisible(defaultExpanded);
         content.setBorder(new EmptyBorder(4, 10, 10, 10));
 
@@ -604,7 +719,7 @@ public class DownloadPanel extends JPanel {
     private JList<String> createVersionList(DefaultListModel<String> model) {
         JList<String> list = new JList<>(model);
         list.setFont(LABEL_FONT);
-        list.setBackground(CARD_BG);
+        list.setBackground(UiKit.CARD_BG);
         list.setBorder(new EmptyBorder(2, 2, 2, 2));
         list.setFixedCellHeight(UiKit.ROW_HEIGHT);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -645,7 +760,7 @@ public class DownloadPanel extends JPanel {
                                                       int index, boolean isSelected,
                                                       boolean cellHasFocus) {
             nameLabel.setText(value);
-            setBackground(isSelected ? UiKit.PRIMARY_PALE : CARD_BG);
+            setBackground(isSelected ? UiKit.PRIMARY_PALE : UiKit.CARD_BG);
             nameLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT);
             badge.setVisible(installedIds.contains(value));
             return this;
@@ -791,13 +906,13 @@ public class DownloadPanel extends JPanel {
     // ========== 模组标签页 ==========
     private JPanel createModTab() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(BG_COLOR);
+        panel.setBackground(UiKit.BG);
         panel.setBorder(BorderFactory.createEmptyBorder(UiKit.PAGE_PADDING,
                 UiKit.PAGE_PADDING, UiKit.PAGE_PADDING, UiKit.PAGE_PADDING));
 
         JPanel contentPanel = new ScrollablePanel();
         contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
-        contentPanel.setBackground(BG_COLOR);
+        contentPanel.setBackground(UiKit.BG);
         contentPanel.setAlignmentX(LEFT_ALIGNMENT);
 
         contentPanel.add(UiKit.pageHeader("模组下载",
@@ -824,13 +939,17 @@ public class DownloadPanel extends JPanel {
 
         JScrollPane pageScroll = new JScrollPane(contentPanel);
         UiKit.styleScrollPane(pageScroll);
-        pageScroll.getViewport().setBackground(BG_COLOR);
+        pageScroll.getViewport().setBackground(UiKit.BG);
         panel.add(pageScroll, BorderLayout.CENTER);
 
         return panel;
     }
 
     private JPanel createSearchPanel() {
+        JPanel wrapper = new JPanel();
+        wrapper.setOpaque(false);
+        wrapper.setLayout(new BoxLayout(wrapper, BoxLayout.Y_AXIS));
+
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         panel.setOpaque(false);
 
@@ -840,7 +959,7 @@ public class DownloadPanel extends JPanel {
 
         modNameField = new JTextField(20);
         UiKit.styleTextField(modNameField);
-        modNameField.setPreferredSize(new Dimension(280, 32));
+        modNameField.setPreferredSize(new Dimension(240, 32));
         modNameField.setToolTipText("输入 Mod 名称，回车即可搜索");
         modNameField.addActionListener(e -> searchMods());
 
@@ -848,11 +967,59 @@ public class DownloadPanel extends JPanel {
         searchButton.setPreferredSize(new Dimension(80, 32));
         searchButton.addActionListener(e -> searchMods());
 
+        JLabel targetLabel = new JLabel("下载到");
+        targetLabel.setFont(UiKit.SMALL_FONT);
+        targetLabel.setForeground(UiKit.TEXT_SECONDARY);
+
+        modTargetVersionCombo = new JComboBox<>();
+        modTargetVersionCombo.setPreferredSize(new Dimension(210, UiKit.CONTROL_HEIGHT));
+        styleTargetCombo(modTargetVersionCombo);
+        modTargetVersionCombo.setToolTipText("选择这个 Mod 装到哪个版本");
+        modTargetVersionCombo.addActionListener(e -> updateModTargetHint());
+
         panel.add(nameLabel);
         panel.add(modNameField);
         panel.add(searchButton);
+        panel.add(Box.createHorizontalStrut(10));
+        panel.add(targetLabel);
+        panel.add(modTargetVersionCombo);
 
-        return panel;
+        wrapper.add(panel);
+
+        modTargetHintLabel = new JLabel(" ");
+        modTargetHintLabel.setFont(UiKit.TINY_FONT);
+        modTargetHintLabel.setForeground(UiKit.MUTED);
+        modTargetHintLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        modTargetHintLabel.setBorder(new EmptyBorder(4, 8, 0, 0));
+        wrapper.add(modTargetHintLabel);
+
+        return wrapper;
+    }
+
+    /** 刷新资源页的目标目录提示 */
+    private void updateResourceTargetHint() {
+        if (resourceTargetHintLabel == null) {
+            return;
+        }
+        Object selected = resourceTargetVersionCombo == null
+                ? null : resourceTargetVersionCombo.getSelectedItem();
+        TargetOption target = selected instanceof TargetOption option ? option : null;
+        String type = resourceTypeCombo == null || resourceTypeCombo.getSelectedItem() == null
+                ? "资源包" : resourceTypeCombo.getSelectedItem().toString();
+        String dirName = "资源包".equals(type) ? "resourcepacks" : "shaders";
+        resourceTargetHintLabel.setText("安装目录：" + targetRoot(target).resolve(dirName));
+    }
+
+    /** 刷新模组页的目标目录提示 */
+    private void updateModTargetHint() {
+        if (modTargetHintLabel == null) {
+            return;
+        }
+        Object selected = modTargetVersionCombo == null
+                ? null : modTargetVersionCombo.getSelectedItem();
+        TargetOption target = selected instanceof TargetOption option ? option : null;
+        Path root = targetRoot(target);
+        modTargetHintLabel.setText("安装目录：" + root.resolve("mods"));
     }
 
     private JPanel createModListPanel() {
@@ -864,7 +1031,7 @@ public class DownloadPanel extends JPanel {
         modList = new JList<>(modListModel);
         modList.setCellRenderer(new ModListCellRenderer());
         modList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        modList.setBackground(CARD_BG);
+        modList.setBackground(UiKit.CARD_BG);
         modList.setForeground(UiKit.TEXT);
         modList.setSelectionBackground(UiKit.PRIMARY_PALE);
         modList.setSelectionForeground(UiKit.PRIMARY_DARK);
@@ -885,7 +1052,7 @@ public class DownloadPanel extends JPanel {
 
         JScrollPane listScroll = new JScrollPane(modList);
         UiKit.styleScrollPane(listScroll);
-        listScroll.getViewport().setBackground(CARD_BG);
+        listScroll.getViewport().setBackground(UiKit.CARD_BG);
 
         modLoadingOverlay = createModLoadingOverlay();
         modLoadingOverlay.setVisible(false);
@@ -944,7 +1111,7 @@ public class DownloadPanel extends JPanel {
 
     private JPanel createEmptyStateOverlay() {
         JPanel overlay = new JPanel(new GridBagLayout());
-        overlay.setBackground(CARD_BG);
+        overlay.setBackground(UiKit.CARD_BG);
 
         JPanel centerPanel = new JPanel();
         centerPanel.setLayout(new BoxLayout(centerPanel, BoxLayout.Y_AXIS));
@@ -995,7 +1162,7 @@ public class DownloadPanel extends JPanel {
         modLoadingOverlay.setVisible(true);
         emptyStateOverlay.setVisible(false);
 
-        modrinthService.searchModsAsync(query, 30, 0)
+        searchModsSmart(query, 30)
                 .thenAccept(results -> {
                     SwingUtilities.invokeLater(() -> {
                         isSearchingMods = false;
@@ -1027,8 +1194,10 @@ public class DownloadPanel extends JPanel {
 
     private void openModDownloadDialog(ModSearchResult mod) {
         Window window = SwingUtilities.getWindowAncestor(this);
-        LauncherConfig cfg = LauncherConfig.get();
-        Path targetGameDir = cfg.resolveLaunchGameDir(cfg.getLastVersion());
+        Object selected = modTargetVersionCombo == null
+                ? null : modTargetVersionCombo.getSelectedItem();
+        TargetOption target = selected instanceof TargetOption option ? option : null;
+        Path targetGameDir = targetRoot(target);
         Path modsDir = targetGameDir.resolve("mods");
         try {
             java.nio.file.Files.createDirectories(modsDir);
@@ -1036,6 +1205,7 @@ public class DownloadPanel extends JPanel {
             addLog("创建 mods 目录失败: " + e.getMessage());
         }
         addLog("Mod 安装目录: " + modsDir);
+        warnIfIsolationOff(target);
         lastModLogPercent = -1;
 
         ModDownloadDialog dialog = new ModDownloadDialog(
@@ -1079,13 +1249,13 @@ public class DownloadPanel extends JPanel {
     // ========== 整合包标签页 ==========
     private JPanel createModpackTab() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(BG_COLOR);
+        panel.setBackground(UiKit.BG);
         panel.setBorder(BorderFactory.createEmptyBorder(UiKit.PAGE_PADDING,
                 UiKit.PAGE_PADDING, UiKit.PAGE_PADDING, UiKit.PAGE_PADDING));
 
         JPanel contentPanel = new ScrollablePanel();
         contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
-        contentPanel.setBackground(BG_COLOR);
+        contentPanel.setBackground(UiKit.BG);
         contentPanel.setAlignmentX(LEFT_ALIGNMENT);
 
         contentPanel.add(UiKit.pageHeader("整合包下载",
@@ -1105,11 +1275,11 @@ public class DownloadPanel extends JPanel {
         JPanel resultCard = createCardPanel("整合包列表");
         modpackResultsPanel = new JPanel();
         modpackResultsPanel.setLayout(new BoxLayout(modpackResultsPanel, BoxLayout.Y_AXIS));
-        modpackResultsPanel.setBackground(BG_COLOR);
+        modpackResultsPanel.setBackground(UiKit.BG);
 
         modpackScrollPane = new JScrollPane(modpackResultsPanel);
         UiKit.styleScrollPane(modpackScrollPane);
-        modpackScrollPane.getViewport().setBackground(BG_COLOR);
+        modpackScrollPane.getViewport().setBackground(UiKit.BG);
         modpackScrollPane.setPreferredSize(new Dimension(0, 420));
         modpackScrollPane.setMaximumSize(new Dimension(Integer.MAX_VALUE, 420));
         modpackScrollPane.setAlignmentX(LEFT_ALIGNMENT);
@@ -1132,7 +1302,7 @@ public class DownloadPanel extends JPanel {
 
         JScrollPane pageScroll = new JScrollPane(contentPanel);
         UiKit.styleScrollPane(pageScroll);
-        pageScroll.getViewport().setBackground(BG_COLOR);
+        pageScroll.getViewport().setBackground(UiKit.BG);
         panel.add(pageScroll, BorderLayout.CENTER);
 
         loadPopularModpacks();
@@ -1203,7 +1373,7 @@ public class DownloadPanel extends JPanel {
     }
 
     private JPanel createModpackCard(ModpackInfo info) {
-        UiKit.RoundedPanel card = new UiKit.RoundedPanel(CARD_BG, 12, BORDER_COLOR, 1);
+        UiKit.RoundedPanel card = new UiKit.RoundedPanel(UiKit.CARD_BG, 12, UiKit.BORDER, 1);
         card.setLayout(new BorderLayout(12, 6));
         card.setBorder(new EmptyBorder(12, 14, 12, 14));
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 150));
@@ -1226,9 +1396,13 @@ public class DownloadPanel extends JPanel {
         infoPanel.setOpaque(false);
         infoPanel.setLayout(new BoxLayout(infoPanel, BoxLayout.Y_AXIS));
 
-        JLabel titleLabel = new JLabel(info.title);
+        String displayTitle = info.getDisplayTitle();
+        String altTitle = info.getAltTitle();
+        JLabel titleLabel = new JLabel(altTitle.isEmpty()
+                ? displayTitle : displayTitle + "  " + altTitle);
         titleLabel.setFont(BOLD_FONT);
         titleLabel.setForeground(UiKit.TEXT);
+        titleLabel.setToolTipText(info.title);
         titleLabel.setAlignmentX(LEFT_ALIGNMENT);
 
         JLabel authorLabel = new JLabel("作者：" + (info.author != null ? info.author : "未知"));
@@ -1304,13 +1478,55 @@ public class DownloadPanel extends JPanel {
 
         showModpackLoading();
 
-        modpackService().searchModpacksAsync(query, 50, 0)
+        searchModpacksSmart(query, 50)
                 .thenAccept(this::displayModpacks)
                 .exceptionally(ex -> {
                     SwingUtilities.invokeLater(() -> {
                         showModpackError("搜索失败: " + ex.getMessage());
                     });
                     return null;
+                });
+    }
+
+    /**
+     * 智能搜索整合包：含中文时走麦块，否则用 Modrinth。
+     *
+     * <p>麦块命中后仍会去 Modrinth 补一次详情，因为安装流程需要
+     * Modrinth 的版本与文件信息；只在 Modrinth 查不到时退回纯麦块结果。</p>
+     */
+    private CompletableFuture<List<ModpackInfo>> searchModpacksSmart(String query, int limit) {
+        if (!MinekuaiService.containsChinese(query)) {
+            return modpackService().searchModpacksAsync(query, limit, 0);
+        }
+
+        addLog("中文关键词，使用麦块开放 API 搜索整合包: " + query);
+        return minekuaiService.searchAsync(MinekuaiService.Group.MODPACK, query, limit)
+                .thenCompose(hits -> {
+                    if (hits.isEmpty()) {
+                        addLog("麦块未命中，回退到 Modrinth");
+                        return modpackService().searchModpacksAsync(query, limit, 0);
+                    }
+
+                    List<ModpackInfo> results = new ArrayList<>();
+                    for (MinekuaiService.SearchHit hit : hits) {
+                        ModpackInfo info = new ModpackInfo();
+                        info.slug = hit.slug;
+                        info.id = hit.slug;
+                        info.title = hit.title == null ? hit.slug : hit.title;
+                        info.titleZh = hit.titleZh == null ? "" : hit.titleZh;
+                        info.description = hit.description;
+                        info.descriptionZh = hit.descriptionZh == null ? "" : hit.descriptionZh;
+                        info.downloads = hit.downloads;
+                        info.follows = hit.follows;
+                        info.iconUrl = hit.iconUrl;
+                        info.source = "麦块";
+                        if (hit.categories != null) {
+                            info.loaders = hit.loaders == null ? new ArrayList<>() : hit.loaders;
+                        }
+                        results.add(info);
+                    }
+                    addLog("麦块命中 " + results.size() + " 个整合包");
+                    return CompletableFuture.completedFuture(results);
                 });
     }
 
@@ -1332,13 +1548,60 @@ public class DownloadPanel extends JPanel {
             modpackResultsPanel.removeAll();
             JLabel errorLabel = new JLabel(message, SwingConstants.CENTER);
             errorLabel.setFont(LABEL_FONT);
-            errorLabel.setForeground(DANGER_COLOR);
+            errorLabel.setForeground(UiKit.DANGER);
             errorLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
             modpackResultsPanel.add(errorLabel);
             modpackResultsPanel.revalidate();
             modpackResultsPanel.repaint();
         });
     }
+
+    /** 给整合包补中文标题与简介 */
+    private void fillModpackTranslations(List<ModpackInfo> modpacks) {
+        if (modpacks == null || modpacks.isEmpty()) {
+            return;
+        }
+        List<String> slugs = new ArrayList<>();
+        for (ModpackInfo info : modpacks) {
+            if (info.slug != null && !info.slug.isBlank()) {
+                slugs.add(info.slug);
+            }
+        }
+        if (slugs.isEmpty()) {
+            return;
+        }
+        minekuaiService.translateAllAsync(MinekuaiService.Group.MODPACK, slugs)
+                .thenAccept(translations -> {
+                    SwingUtilities.invokeLater(() -> {
+                        int applied = 0;
+                        for (ModpackInfo info : modpacks) {
+                            MinekuaiService.Translation translation = translations.get(info.slug);
+                            if (translation == null) {
+                                continue;
+                            }
+                            if (translation.hasTitle()) {
+                                info.titleZh = translation.titleZh;
+                                applied++;
+                            }
+                            if (translation.hasDescription()) {
+                                info.descriptionZh = translation.descriptionZh;
+                            }
+                        }
+                        if (applied > 0) {
+                            addLog("已获取 " + applied + " 个整合包的中文翻译");
+                            // 重建卡片以显示中文
+                            displayModpacks(modpacks);
+                        }
+                    });
+                })
+                .exceptionally(ex -> {
+                    addLog("获取整合包翻译失败: " + ex.getMessage());
+                    return null;
+                });
+    }
+
+    /** 当前这批整合包是否已经请求过翻译，避免翻译回来重建卡片时又触发一次 */
+    private List<ModpackInfo> translatedModpacks = null;
 
     private void displayModpacks(List<ModpackInfo> modpacks) {
         SwingUtilities.invokeLater(() -> {
@@ -1359,6 +1622,12 @@ public class DownloadPanel extends JPanel {
 
             modpackResultsPanel.revalidate();
             modpackResultsPanel.repaint();
+
+            // 首次渲染后去补中文，翻译回来会再调一次本方法
+            if (modpacks != null && !modpacks.isEmpty() && modpacks != translatedModpacks) {
+                translatedModpacks = modpacks;
+                fillModpackTranslations(modpacks);
+            }
         });
     }
 
@@ -1419,10 +1688,10 @@ public class DownloadPanel extends JPanel {
         JList<String> versionList = new JList<>(listModel);
         versionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         versionList.setFont(LABEL_FONT);
-        versionList.setBackground(CARD_BG);
+        versionList.setBackground(UiKit.CARD_BG);
         versionList.setSelectionBackground(UiKit.PRIMARY_PALE);
 
-        JButton installBtn = createStyledButton("安装", SUCCESS_COLOR, Color.WHITE);
+        JButton installBtn = createStyledButton("安装", UiKit.SUCCESS, Color.WHITE);
         installBtn.setEnabled(false);
 
         versionList.addListSelectionListener(e -> {
@@ -1518,13 +1787,13 @@ public class DownloadPanel extends JPanel {
     // ========== 资源与光影标签页 ==========
     private JPanel createResourceTab() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(BG_COLOR);
+        panel.setBackground(UiKit.BG);
         panel.setBorder(BorderFactory.createEmptyBorder(UiKit.PAGE_PADDING,
                 UiKit.PAGE_PADDING, UiKit.PAGE_PADDING, UiKit.PAGE_PADDING));
 
         JPanel contentPanel = new ScrollablePanel();
         contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
-        contentPanel.setBackground(BG_COLOR);
+        contentPanel.setBackground(UiKit.BG);
         contentPanel.setAlignmentX(LEFT_ALIGNMENT);
 
         contentPanel.add(UiKit.pageHeader("资源与光影下载",
@@ -1546,8 +1815,9 @@ public class DownloadPanel extends JPanel {
 
         resourceTypeCombo = new JComboBox<>(new String[]{"资源包", "光影"});
         resourceTypeCombo.setFont(UiKit.LABEL_FONT);
-        resourceTypeCombo.setPreferredSize(new Dimension(120, UiKit.CONTROL_HEIGHT));
+        resourceTypeCombo.setPreferredSize(new Dimension(110, UiKit.CONTROL_HEIGHT));
         UiKit.styleComboBox(resourceTypeCombo);
+        resourceTypeCombo.addActionListener(e -> updateResourceTargetHint());
 
         JLabel searchLabel = new JLabel("名称：");
         searchLabel.setFont(UiKit.SMALL_FONT);
@@ -1563,14 +1833,34 @@ public class DownloadPanel extends JPanel {
         resourceSearchButton.setPreferredSize(new Dimension(70, UiKit.CONTROL_HEIGHT));
         resourceSearchButton.addActionListener(e -> searchResources());
 
+        JLabel targetLabel = new JLabel("下载到");
+        targetLabel.setFont(UiKit.SMALL_FONT);
+        targetLabel.setForeground(UiKit.TEXT_SECONDARY);
+
+        resourceTargetVersionCombo = new JComboBox<>();
+        resourceTargetVersionCombo.setPreferredSize(new Dimension(210, UiKit.CONTROL_HEIGHT));
+        styleTargetCombo(resourceTargetVersionCombo);
+        resourceTargetVersionCombo.setToolTipText("选择资源包 / 光影装到哪个版本");
+        resourceTargetVersionCombo.addActionListener(e -> updateResourceTargetHint());
+
         topRow.add(typeLabel);
         topRow.add(resourceTypeCombo);
-        topRow.add(Box.createHorizontalStrut(16));
+        topRow.add(Box.createHorizontalStrut(10));
         topRow.add(searchLabel);
         topRow.add(resourceSearchField);
         topRow.add(resourceSearchButton);
+        topRow.add(Box.createHorizontalStrut(10));
+        topRow.add(targetLabel);
+        topRow.add(resourceTargetVersionCombo);
 
         topCard.add(topRow);
+
+        resourceTargetHintLabel = new JLabel(" ");
+        resourceTargetHintLabel.setFont(UiKit.TINY_FONT);
+        resourceTargetHintLabel.setForeground(UiKit.MUTED);
+        resourceTargetHintLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        topCard.add(resourceTargetHintLabel);
+
         contentPanel.add(topCard);
         contentPanel.add(Box.createVerticalStrut(12));
 
@@ -1583,7 +1873,7 @@ public class DownloadPanel extends JPanel {
         resourceList = new JList<>(resourceListModel);
         resourceList.setCellRenderer(new ResourceListCellRenderer());
         resourceList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        resourceList.setBackground(CARD_BG);
+        resourceList.setBackground(UiKit.CARD_BG);
         resourceList.setForeground(UiKit.TEXT);
         resourceList.setSelectionBackground(UiKit.PRIMARY_PALE);
         resourceList.setSelectionForeground(UiKit.PRIMARY_DARK);
@@ -1601,7 +1891,7 @@ public class DownloadPanel extends JPanel {
 
         resourceScrollPane = new JScrollPane(resourceList);
         UiKit.styleScrollPane(resourceScrollPane);
-        resourceScrollPane.getViewport().setBackground(CARD_BG);
+        resourceScrollPane.getViewport().setBackground(UiKit.CARD_BG);
         resourceScrollPane.setPreferredSize(new Dimension(0, 300));
         resourceScrollPane.setMaximumSize(new Dimension(Integer.MAX_VALUE, 300));
 
@@ -1646,7 +1936,7 @@ public class DownloadPanel extends JPanel {
 
         JScrollPane pageScroll = new JScrollPane(contentPanel);
         UiKit.styleScrollPane(pageScroll);
-        pageScroll.getViewport().setBackground(BG_COLOR);
+        pageScroll.getViewport().setBackground(UiKit.BG);
         panel.add(pageScroll, BorderLayout.CENTER);
 
         return panel;
@@ -1694,12 +1984,17 @@ public class DownloadPanel extends JPanel {
                                                       boolean isSelected, boolean cellHasFocus) {
             iconLabel.setIcon(UiKit.cachedRemoteIcon(resource.iconUrl, 32, 8, "/pack.png", list));
 
-            titleLabel.setText(resource.title);
+            // 有中文标题就显示中文，原名作为副标题
+            String displayTitle = resource.getDisplayTitle();
+            String altTitle = resource.getAltTitle();
+            titleLabel.setText(altTitle.isEmpty() ? displayTitle : displayTitle + "  " + altTitle);
+            titleLabel.setToolTipText(resource.title);
+
             descLabel.setText(resource.getShortDescription());
-            descLabel.setToolTipText(resource.description);
+            descLabel.setToolTipText(resource.getDisplayDescription());
             downloadsLabel.setText("↓ " + resource.getFormattedDownloads());
 
-            setBackground(isSelected ? UiKit.PRIMARY_PALE : CARD_BG);
+            setBackground(isSelected ? UiKit.PRIMARY_PALE : UiKit.CARD_BG);
             titleLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT);
             descLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT_SECONDARY);
             downloadsLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.MUTED);
@@ -1728,7 +2023,7 @@ public class DownloadPanel extends JPanel {
         resourceListModel.clear();
         resourceStatusLabel.setText("正在搜索...");
 
-        modrinthService.searchModsAsync(query, 30, 0, projectType)
+        searchResourcesSmart(query, projectType, 30)
                 .thenAccept(results -> {
                     SwingUtilities.invokeLater(() -> {
                         isSearchingMods = false;
@@ -1757,6 +2052,143 @@ public class DownloadPanel extends JPanel {
                 });
     }
 
+    /**
+     * 智能搜索 Mod。
+     *
+     * <p>Modrinth 对中文关键词几乎不可用（例如「机械动力」只能命中 4 条），
+     * 所以查询词含中文时改走麦块开放 API，再把结果转成同一套数据结构；
+     * 麦块不可用或没结果时回退到 Modrinth。</p>
+     */
+    private CompletableFuture<List<ModSearchResult>> searchModsSmart(String query, int limit) {
+        if (!MinekuaiService.containsChinese(query)) {
+            return modrinthService.searchModsAsync(query, limit, 0)
+                    .thenApply(results -> {
+                        fillTranslations(results, "mod");
+                        return results;
+                    });
+        }
+
+        addLog("中文关键词，使用麦块开放 API 搜索: " + query);
+        return minekuaiService.searchAsync(MinekuaiService.Group.MOD, query, limit)
+                .thenCompose(hits -> {
+                    if (hits.isEmpty()) {
+                        addLog("麦块未命中，回退到 Modrinth");
+                        return modrinthService.searchModsAsync(query, limit, 0)
+                                .thenApply(results -> {
+                                    fillTranslations(results, "mod");
+                                    return results;
+                                });
+                    }
+                    return CompletableFuture.completedFuture(convertHits(hits, "mod"));
+                });
+    }
+
+    /**
+     * 智能搜索资源包 / 光影。
+     *
+     * <p>判定与 Mod 相同：含中文走麦块。资源包与光影在麦块是两组端点，
+     * Modrinth 的 project_type 恰好能对应上。</p>
+     */
+    private CompletableFuture<List<ModrinthService.ModSearchResult>> searchResourcesSmart(
+            String query, String projectType, int limit) {
+        if (!MinekuaiService.containsChinese(query)) {
+            return modrinthService.searchModsAsync(query, limit, 0, projectType)
+                    .thenApply(results -> {
+                        fillTranslations(results, projectType);
+                        return results;
+                    });
+        }
+
+        MinekuaiService.Group group = MinekuaiService.groupOf(projectType);
+        addLog("中文关键词，使用麦块开放 API 搜索" + group.label + ": " + query);
+        return minekuaiService.searchAsync(group, query, limit)
+                .thenCompose(hits -> {
+                    if (hits.isEmpty()) {
+                        addLog("麦块未命中，回退到 Modrinth");
+                        return modrinthService.searchModsAsync(query, limit, 0, projectType)
+                                .thenApply(results -> {
+                                    fillTranslations(results, projectType);
+                                    return results;
+                                });
+                    }
+                    return CompletableFuture.completedFuture(convertHits(hits, projectType));
+                });
+    }
+
+    /** 把麦块的命中结果转成界面通用的搜索结果结构 */
+    private List<ModSearchResult> convertHits(List<MinekuaiService.SearchHit> hits,
+                                              String projectType) {
+        List<ModSearchResult> results = new ArrayList<>();
+        for (MinekuaiService.SearchHit hit : hits) {
+            ModSearchResult result = new ModSearchResult();
+            result.slug = hit.slug;
+            result.title = hit.title == null ? hit.slug : hit.title;
+            result.titleZh = hit.titleZh == null ? "" : hit.titleZh;
+            result.description = hit.description;
+            result.descriptionZh = hit.descriptionZh == null ? "" : hit.descriptionZh;
+            result.downloads = hit.downloads;
+            result.follows = hit.follows;
+            result.iconUrl = hit.iconUrl;
+            result.projectType = projectType;
+            result.categories = hit.categories == null ? new ArrayList<>() : hit.categories;
+            results.add(result);
+        }
+        return results;
+    }
+
+    /**
+     * 用麦块开放 API 给搜索结果补中文标题与简介。
+     *
+     * <p>列表已经先渲染出来了，翻译到一条刷新一条，不阻塞搜索。</p>
+     */
+    private void fillTranslations(List<ModrinthService.ModSearchResult> results, String projectType) {
+        if (results == null || results.isEmpty()) {
+            return;
+        }
+        MinekuaiService.Group group = MinekuaiService.groupOf(projectType);
+        List<String> slugs = new ArrayList<>();
+        for (ModrinthService.ModSearchResult result : results) {
+            if (result.slug != null && !result.slug.isBlank()) {
+                slugs.add(result.slug);
+            }
+        }
+        if (slugs.isEmpty()) {
+            return;
+        }
+
+        minekuaiService.translateAllAsync(group, slugs).thenAccept(translations -> {
+            SwingUtilities.invokeLater(() -> {
+                int applied = 0;
+                for (ModrinthService.ModSearchResult result : results) {
+                    MinekuaiService.Translation translation = translations.get(result.slug);
+                    if (translation == null) {
+                        continue;
+                    }
+                    if (translation.hasTitle()) {
+                        result.titleZh = translation.titleZh;
+                        applied++;
+                    }
+                    if (translation.hasDescription()) {
+                        result.descriptionZh = translation.descriptionZh;
+                    }
+                }
+                if (applied > 0) {
+                    addLog("已获取 " + applied + " 条中文翻译（麦块开放 API）");
+                    // 让列表重绘一次，显示中文名
+                    if (modList != null) {
+                        modList.repaint();
+                    }
+                    if (resourceList != null) {
+                        resourceList.repaint();
+                    }
+                }
+            });
+        }).exceptionally(ex -> {
+            addLog("获取中文翻译失败: " + ex.getMessage());
+            return null;
+        });
+    }
+
     private void cancelResourceDownload() {
         // 资源下载通常较小，不单独取消；重置UI状态
         resourceProgressBar.setVisible(false);
@@ -1765,7 +2197,7 @@ public class DownloadPanel extends JPanel {
         addLog("资源下载已停止");
     }
 
-    /** 下载选中的资源（资源包/光影）到游戏目录对应文件夹。 */
+    /** 下载选中的资源（资源包/光影）到所选版本对应的文件夹。 */
     private void downloadSelectedResource() {
         ModrinthService.ModSearchResult selected = resourceList.getSelectedValue();
         if (selected == null) {
@@ -1775,13 +2207,18 @@ public class DownloadPanel extends JPanel {
 
         String type = resourceTypeCombo.getSelectedItem().toString();
         String targetDirName = "资源包".equals(type) ? "resourcepacks" : "shaders";
-        Path targetDir = gameDir.resolve(targetDirName);
+        Object chosen = resourceTargetVersionCombo == null
+                ? null : resourceTargetVersionCombo.getSelectedItem();
+        TargetOption target = chosen instanceof TargetOption option ? option : null;
+        Path targetDir = targetRoot(target).resolve(targetDirName);
         try {
             java.nio.file.Files.createDirectories(targetDir);
         } catch (java.io.IOException e) {
             addLog("创建 " + targetDirName + " 目录失败: " + e.getMessage());
             return;
         }
+        addLog("资源安装目录: " + targetDir);
+        warnIfIsolationOff(target);
 
         // 获取版本列表（包含版本号）
         addLog("正在获取 " + selected.title + " 版本信息...");
@@ -1827,10 +2264,10 @@ public class DownloadPanel extends JPanel {
         JList<String> versionList = new JList<>(listModel);
         versionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         versionList.setFont(LABEL_FONT);
-        versionList.setBackground(CARD_BG);
+        versionList.setBackground(UiKit.CARD_BG);
         versionList.setSelectionBackground(UiKit.PRIMARY_PALE);
 
-        JButton installBtn = createStyledButton("下载", SUCCESS_COLOR, Color.WHITE);
+        JButton installBtn = createStyledButton("下载", UiKit.SUCCESS, Color.WHITE);
         installBtn.setEnabled(false);
 
         versionList.addListSelectionListener(e -> {
@@ -1977,12 +2414,17 @@ public class DownloadPanel extends JPanel {
                                                       boolean isSelected, boolean cellHasFocus) {
             iconLabel.setIcon(UiKit.cachedRemoteIcon(mod.iconUrl, 32, 8, "/pack.png", list));
 
-            titleLabel.setText(mod.title);
+            // 有中文标题就显示中文，原名放到提示里
+            String displayTitle = mod.getDisplayTitle();
+            String altTitle = mod.getAltTitle();
+            titleLabel.setText(altTitle.isEmpty() ? displayTitle : displayTitle + "  " + altTitle);
+            titleLabel.setToolTipText(mod.title);
+
             descLabel.setText(mod.getShortDescription());
-            descLabel.setToolTipText(mod.description);
+            descLabel.setToolTipText(mod.getDisplayDescription());
             downloadsLabel.setText("↓ " + mod.getFormattedDownloads());
 
-            setBackground(isSelected ? UiKit.PRIMARY_PALE : CARD_BG);
+            setBackground(isSelected ? UiKit.PRIMARY_PALE : UiKit.CARD_BG);
             titleLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT);
             descLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT_SECONDARY);
             downloadsLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.MUTED);

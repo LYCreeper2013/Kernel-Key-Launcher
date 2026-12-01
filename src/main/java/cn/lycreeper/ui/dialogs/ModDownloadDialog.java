@@ -502,14 +502,27 @@ public class ModDownloadDialog extends JDialog {
             发布日期: %s
             支持的 Minecraft 版本: %s
             支持的加载器: %s
-            文件列表:
+            前置依赖:
             """,
                 selectedVersion.versionNumber,
                 selectedVersion.name,
                 selectedVersion.datePublished != null ? selectedVersion.datePublished.substring(0, 10) : "未知",
-                String.join(", ", selectedVersion.gameVersions),
-                String.join(", ", selectedVersion.loaders)
+                selectedVersion.gameVersions.isEmpty() ? "未知"
+                        : String.join(", ", selectedVersion.gameVersions),
+                selectedVersion.loaders.isEmpty() ? "通用"
+                        : String.join(" / ", selectedVersion.loaders.stream()
+                        .map(ModDownloadDialog::loaderLabel).toList())
         );
+
+        // 把依赖也列出来，方便判断前置是否齐全
+        if (selectedVersion.dependencies == null || selectedVersion.dependencies.isEmpty()) {
+            detail += "  无\n";
+        } else {
+            for (Dependency dependency : selectedVersion.dependencies) {
+                detail += "  • " + dependencyLabel(dependency) + "\n";
+            }
+        }
+        detail += "文件列表:\n";
 
         for (ModFile file : selectedVersion.files) {
             detail += String.format("  • %s (%.2f MB)%s\n",
@@ -549,14 +562,26 @@ public class ModDownloadDialog extends JDialog {
         String gameVersions = String.join(", ", selectedVersion.gameVersions);
         String loaders = String.join(", ", selectedVersion.loaders);
 
+        Path targetPath = Paths.get(savePath, primaryFile.filename);
+        boolean alreadyInstalled = java.nio.file.Files.isRegularFile(targetPath);
+        if (!alreadyInstalled) {
+            // 同名文件没有，但同项目别的版本已经有了，也提示一下
+            alreadyInstalled = ModrinthService.looksInstalled(Paths.get(savePath), modSlug, modName);
+        }
+
+        String warning = alreadyInstalled
+                ? "\n\n注意：目录中已有该模组，继续下载会替换现有文件。\n如只是想换版本，建议先在 mods 目录里删掉旧文件。"
+                : "";
+
         int confirm = JOptionPane.showConfirmDialog(this,
-                String.format("即将下载:\n\n版本: %s (%s)\n文件: %s\n大小: %.2f MB\n\n支持的 Minecraft: %s\n支持的加载器: %s\n\n是否继续？",
+                String.format("即将下载:\n\n版本: %s (%s)\n文件: %s\n大小: %.2f MB\n\n支持的 Minecraft: %s\n支持的加载器: %s%s\n\n是否继续？",
                         selectedVersion.name,
                         selectedVersion.versionNumber,
                         primaryFile.filename,
                         primaryFile.size / 1024.0 / 1024.0,
                         gameVersions,
-                        loaders),
+                        loaders,
+                        warning),
                 "确认下载",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.QUESTION_MESSAGE);
@@ -564,6 +589,10 @@ public class ModDownloadDialog extends JDialog {
         if (confirm != JOptionPane.YES_OPTION) {
             resetDownloadState();
             return;
+        }
+
+        if (alreadyInstalled) {
+            addLog("注意：目录中已存在 " + modName + "，本次下载会替换原有文件");
         }
 
         statusLabel.setText("正在下载: " + primaryFile.filename);
@@ -576,8 +605,6 @@ public class ModDownloadDialog extends JDialog {
         if (!saveDir.exists()) {
             saveDir.mkdirs();
         }
-
-        Path targetPath = Paths.get(savePath, primaryFile.filename);
 
         // 下载主 Mod
         modrinthService.downloadModAsync(primaryFile.url, targetPath, progress -> {
@@ -660,6 +687,13 @@ public class ModDownloadDialog extends JDialog {
     }
 
     private CompletableFuture<Void> downloadSingleDependency(String projectId, String gameVersion, String loader) {
+        // 前置已经装过就不再下一次，避免同一项目装两份或覆盖用户手动放的版本
+        Path modsDir = Paths.get(savePath);
+        if (ModrinthService.looksInstalled(modsDir, projectId, null)) {
+            addLog("前置 Mod 已存在，跳过: " + projectId);
+            return CompletableFuture.completedFuture(null);
+        }
+
         addLog("正在下载前置 Mod: " + projectId);
 
         return modrinthService.getLatestCompatibleVersionAsync(projectId, gameVersion, loader)
@@ -675,6 +709,11 @@ public class ModDownloadDialog extends JDialog {
                             .orElse(version.files.get(0));
 
                     Path targetPath = Paths.get(savePath, file.filename);
+                    if (java.nio.file.Files.isRegularFile(targetPath)) {
+                        addLog("  已存在，跳过: " + file.filename);
+                        return CompletableFuture.completedFuture(null);
+                    }
+
                     addLog("  下载: " + file.filename);
 
                     return modrinthService.downloadModAsync(file.url, targetPath, null)
@@ -723,7 +762,7 @@ public class ModDownloadDialog extends JDialog {
         }
     }
 
-    // 版本列表渲染器
+    // 版本列表渲染器：版本号 + 支持的游戏版本与加载器
     private static class VersionListCellRenderer extends DefaultListCellRenderer {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value,
@@ -731,13 +770,63 @@ public class ModDownloadDialog extends JDialog {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
             if (value instanceof ModVersion) {
                 ModVersion v = (ModVersion) value;
-                String gameVersions = v.gameVersions.stream().limit(3).collect(Collectors.joining(", "));
-                if (v.gameVersions.size() > 3) gameVersions += "...";
-                String loaders = String.join(", ", v.loaders);
-                setText(String.format("<html><b>%s</b> (%s)<br><font size='2' color='#737373'>%s | %s</font></html>",
-                        v.name, v.versionNumber, gameVersions, loaders));
+                // 游戏版本全部列出，中间用逗号分隔
+                String gameVersions = v.gameVersions == null || v.gameVersions.isEmpty()
+                        ? "未知游戏版本" : String.join(", ", v.gameVersions);
+                String loaders = v.loaders == null || v.loaders.isEmpty()
+                        ? "通用" : String.join(" / ", v.loaders.stream()
+                        .map(ModDownloadDialog::loaderLabel)
+                        .toList());
+                setText(String.format(
+                        "<html><b>%s</b>&nbsp;&nbsp;<font color='#0f766e'>%s | %s</font>"
+                                + "<br><font size='2' color='#737373'>%s</font></html>",
+                        v.versionNumber, summarizeGameVersions(v.gameVersions), loaders,
+                        gameVersions));
             }
             return this;
         }
+    }
+
+    /** 版本很多时只显示首尾，例如「1.19.2 - 1.21.1」 */
+    private static String summarizeGameVersions(List<String> versions) {
+        if (versions == null || versions.isEmpty()) {
+            return "未知";
+        }
+        if (versions.size() == 1) {
+            return versions.get(0);
+        }
+        return versions.get(versions.size() - 1) + " - " + versions.get(0);
+    }
+
+    /** 加载器的显示名 */
+    private static String loaderLabel(String loader) {
+        if (loader == null) {
+            return "通用";
+        }
+        return switch (loader.toLowerCase(java.util.Locale.ROOT)) {
+            case "fabric" -> "Fabric";
+            case "forge" -> "Forge";
+            case "neoforge" -> "NeoForge";
+            case "quilt" -> "Quilt";
+            case "liteloader" -> "LiteLoader";
+            case "rift" -> "Rift";
+            case "datapack" -> "数据包";
+            default -> loader;
+        };
+    }
+
+    /** 依赖的显示文字：类型 + 项目 ID */
+    private static String dependencyLabel(Dependency dependency) {
+        String type = switch (dependency.dependencyType == null ? ""
+                : dependency.dependencyType.toLowerCase(java.util.Locale.ROOT)) {
+            case "required" -> "必需";
+            case "optional" -> "可选";
+            case "incompatible" -> "不兼容";
+            case "embedded" -> "已内置";
+            default -> "依赖";
+        };
+        String target = dependency.projectId != null && !dependency.projectId.isBlank()
+                ? dependency.projectId : dependency.versionId;
+        return type + "：" + (target == null || target.isBlank() ? "未知项目" : target);
     }
 }

@@ -69,7 +69,7 @@ public class CrashReportDialog extends JDialog {
         JTextArea previewArea = new JTextArea(report.preview());
         previewArea.setEditable(false);
         previewArea.setFont(UiKit.MONO_FONT);
-        previewArea.setBackground(Color.WHITE);
+        previewArea.setBackground(UiKit.CARD_BG);
         previewArea.setForeground(UiKit.TEXT);
         previewArea.setCaretPosition(0);
         JScrollPane previewScroll = new JScrollPane(previewArea);

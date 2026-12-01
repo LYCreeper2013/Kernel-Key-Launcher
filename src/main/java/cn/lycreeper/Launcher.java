@@ -5,6 +5,11 @@ import cn.lycreeper.ui.MainWindow;
 import cn.lycreeper.ui.UiKit;
 import javax.swing.SwingUtilities;
 
+/**
+ * @author LYCreeper
+ * @version 1.3.0
+ */
+
 public class Launcher {
     public static void main(String[] args) {
         System.out.println("JDK 版本: " + System.getProperty("java.version"));

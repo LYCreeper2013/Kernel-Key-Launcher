@@ -38,6 +38,11 @@ public class SettingsPanel extends JPanel {
     private final JCheckBox showGameLogBox = new JCheckBox("把游戏日志同步显示到启动页日志区");
 
     // ---- 个性化页 ----
+    private final JCheckBox darkModeBox = new JCheckBox("深色主题");
+    private UiKit.RoundedPanel lightSample;
+    private UiKit.RoundedPanel darkSample;
+    private JLabel[] lightSampleLabels;
+    private JLabel[] darkSampleLabels;
     private final JSlider uiScaleSlider = new JSlider(80, 140, 100);
     private final JLabel uiScaleValueLabel = new JLabel("100%");
     private final JSpinner logFontSizeSpinner =
@@ -135,6 +140,8 @@ public class SettingsPanel extends JPanel {
         content.add(Box.createVerticalStrut(UiKit.GAP_MD));
 
         addCard(content, createAccentCard());
+        content.add(Box.createVerticalStrut(UiKit.GAP_MD));
+        addCard(content, createThemeModeCard());
         content.add(Box.createVerticalStrut(UiKit.GAP_MD));
         addCard(content, createBackgroundCard());
         content.add(Box.createVerticalStrut(UiKit.GAP_MD));
@@ -401,9 +408,117 @@ public class SettingsPanel extends JPanel {
         return card;
     }
 
+    /**
+     * 深浅主题卡片。
+     *
+     * 关掉是浅色（默认），勾上切到深色。切换只调中性色，
+     * 用户选的主题色保持不变，已打开的面板就地换色。
+     */
+    private JPanel createThemeModeCard() {
+        JPanel card = UiKit.card("明暗主题");
+
+        darkModeBox.setToolTipText("切换浅色 / 深色界面，完成后立即生效");
+        darkModeBox.setSelected(UiKit.isDarkMode());
+
+        // 两块小样：左浅右深，当前模式那块描主题色边
+        JPanel previewRow = rowPanel();
+        previewRow.add(buildSample(false));
+        previewRow.add(Box.createHorizontalStrut(UiKit.GAP_SM));
+        previewRow.add(buildSample(true));
+
+        darkModeBox.addActionListener(e -> {
+            boolean dark = darkModeBox.isSelected();
+            config.setDarkMode(dark);
+            UiKit.applyDarkMode(dark);
+            persist();
+            // 小样用的是固定配色，要手工刷一遍，别被主题映射改掉
+            refreshModeSamples();
+            UiKit.refreshThemeIn(this);
+        });
+
+        card.add(UiKit.styleCheckBox(darkModeBox));
+        card.add(Box.createVerticalStrut(UiKit.GAP_SM));
+        card.add(previewRow);
+        card.add(Box.createVerticalStrut(UiKit.GAP_XS));
+        card.add(hintLabel("深色模式只调整界面中性色，主题色保持不变；切换立即生效，无需重启"));
+
+        refreshModeSamples();
+        return card;
+    }
+
+    /** 浅色小样与深色小样固定的三档配色，不随全局模式变化 */
+    private static final Color SAMPLE_LIGHT_FILL = new Color(0xF9FAFB);
+    private static final Color SAMPLE_DARK_FILL = new Color(0x1A212D);
+
+    /** 造一块主题小样：标题 + 正文 + 次要说明 */
+    private UiKit.RoundedPanel buildSample(boolean dark) {
+        UiKit.RoundedPanel sample = new UiKit.RoundedPanel(
+                dark ? SAMPLE_DARK_FILL : SAMPLE_LIGHT_FILL, 9,
+                new Color(0x2D3748), 1);
+        sample.setLayout(new BoxLayout(sample, BoxLayout.Y_AXIS));
+        sample.setBorder(new EmptyBorder(9, 12, 9, 12));
+        sample.setPreferredSize(new Dimension(150, 68));
+
+        JLabel title = new JLabel(dark ? "深色" : "浅色");
+        title.setFont(UiKit.BOLD_FONT);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel body = new JLabel("正文文字");
+        body.setFont(UiKit.SMALL_FONT);
+        body.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel minor = new JLabel("次要说明");
+        minor.setFont(UiKit.TINY_FONT);
+        minor.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        sample.add(title);
+        sample.add(Box.createVerticalStrut(3));
+        sample.add(body);
+        sample.add(Box.createVerticalStrut(1));
+        sample.add(minor);
+
+        if (dark) {
+            darkSample = sample;
+            darkSampleLabels = new JLabel[]{title, body, minor};
+        } else {
+            lightSample = sample;
+            lightSampleLabels = new JLabel[]{title, body, minor};
+        }
+        return sample;
+    }
+
+    /**
+     * 刷新两块小样的配色。
+     *
+     * <p>小样本身是「浅色长什么样、深色长什么样」的示意，
+     * 所以颜色写死，不跟全局深浅模式走；只有描边会因为「当前选中哪块」而变。</p>
+     */
+    private void refreshModeSamples() {
+        if (lightSample == null || darkSample == null) {
+            return;
+        }
+        applySampleColors(lightSampleLabels, false);
+        applySampleColors(darkSampleLabels, true);
+
+        boolean dark = darkModeBox != null && darkModeBox.isSelected();
+        lightSample.setAccent(SAMPLE_LIGHT_FILL);
+        darkSample.setAccent(SAMPLE_DARK_FILL);
+        lightSample.setStroke(dark ? new Color(0x2D3748) : UiKit.PRIMARY);
+        darkSample.setStroke(dark ? UiKit.PRIMARY : new Color(0x2D3748));
+    }
+
+    /** 给小样的三个标签上色 */
+    private void applySampleColors(JLabel[] labels, boolean dark) {
+        if (labels == null || labels.length < 3) {
+            return;
+        }
+        labels[0].setForeground(dark ? new Color(0xF1F5F9) : new Color(0x111827));
+        labels[1].setForeground(dark ? new Color(0xA3AEC0) : new Color(0x6B7280));
+        labels[2].setForeground(dark ? new Color(0x7C8AA0) : new Color(0x9CA3AF));
+    }
+
     /** 预览块上的文字颜色按底色亮度决定用白字还是深色字。 */
-    private void updatePreviewContrast(Color background) {
-        if (accentPreviewTitle == null || accentPreviewSubtitle == null) {
+    private void updatePreviewContrast(Color background) {        if (accentPreviewTitle == null || accentPreviewSubtitle == null) {
             return;
         }
         Color foreground = UiKit.contrastForeground(background);

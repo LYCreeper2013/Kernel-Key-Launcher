@@ -63,11 +63,11 @@ public class ThanksPanel extends JPanel {
 
         card.add(createLinkRow("GitHub 仓库",
                 "https://github.com/LYCreeper2013/Kernel-Key-Launcher",
-                UiKit.DARK, null));
+                UiKit.DARK, "/Github.png"));
         card.add(Box.createVerticalStrut(7));
         card.add(createLinkRow("问题反馈 / Issues",
                 "https://github.com/LYCreeper2013/Kernel-Key-Launcher/issues",
-                UiKit.PRIMARY_DARK, null));
+                UiKit.PRIMARY_DARK, "/Github.png"));
 
         lockCardHeight(card);
         return card;
@@ -222,7 +222,10 @@ public class ThanksPanel extends JPanel {
                 UiKit.DARK, "/Microsoft.png"));
         card.add(Box.createVerticalStrut(7));
         card.add(createProjectItem("Modrinth API", "Modrinth 平台 API 集成（模组 / 整合包）",
-                UiKit.TEXT_SECONDARY, null));
+                UiKit.TEXT_SECONDARY, "/modrinth.png"));
+        card.add(Box.createVerticalStrut(7));
+        card.add(createProjectItem("麦块开放 API", "模组 / 资源包 / 光影 / 整合包的中文翻译",
+                new java.awt.Color(0x16A34A), "/mark.png"));
 
         lockCardHeight(card);
         return card;

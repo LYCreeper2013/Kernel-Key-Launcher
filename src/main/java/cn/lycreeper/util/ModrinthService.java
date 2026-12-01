@@ -52,10 +52,33 @@ public class ModrinthService {
         public List<String> displayCategories = new ArrayList<>();
         public int follows;
         public String dateCreated;
+        /** 麦块开放 API 提供的中文标题，空串表示没有翻译 */
+        public String titleZh = "";
+        /** 麦块开放 API 提供的中文简介 */
+        public String descriptionZh = "";
+
+        /** 界面上显示的名称：有中文标题就用中文 */
+        public String getDisplayTitle() {
+            return titleZh == null || titleZh.isBlank() ? title : titleZh;
+        }
+
+        /** 中文标题与原名不同时，把原名作为副标题显示 */
+        public String getAltTitle() {
+            if (titleZh == null || titleZh.isBlank()) {
+                return "";
+            }
+            return titleZh.equalsIgnoreCase(title) ? "" : title;
+        }
+
+        /** 界面上显示的简介：优先中文 */
+        public String getDisplayDescription() {
+            return descriptionZh == null || descriptionZh.isBlank() ? description : descriptionZh;
+        }
 
         public String getShortDescription() {
-            if (description == null || description.isEmpty()) return "暂无描述";
-            String shortDesc = description.length() > 100 ? description.substring(0, 100) + "..." : description;
+            String source = getDisplayDescription();
+            if (source == null || source.isEmpty()) return "暂无描述";
+            String shortDesc = source.length() > 100 ? source.substring(0, 100) + "..." : source;
             return shortDesc.replace("\n", " ");
         }
 
@@ -459,25 +482,27 @@ public class ModrinthService {
     }
 
     /**
-     * 获取最新兼容版本
+     * 获取最新兼容版本。
+     *
+     * <p>过滤器值必须以 JSON 数组形式并整体编码传入：
+     * {@code game_versions=["1.21.1"]} 里的方括号和引号在 URI 中非法，
+     * 直接拼接会抛 IllegalArgumentException。</p>
      */
     public CompletableFuture<ModVersion> getLatestCompatibleVersionAsync(
             String modIdOrSlug, String gameVersion, String loader) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                StringBuilder urlBuilder = new StringBuilder(BASE_URL + "/project/" + modIdOrSlug + "/version");
                 List<String> queryParams = new ArrayList<>();
                 if (gameVersion != null && !gameVersion.isEmpty()) {
-                    queryParams.add("game_versions=[\"" + gameVersion + "\"]");
+                    queryParams.add("game_versions=" + encodeQueryFilter(gameVersion));
                 }
                 if (loader != null && !loader.isEmpty()) {
-                    queryParams.add("loaders=[\"" + loader + "\"]");
+                    queryParams.add("loaders=" + encodeQueryFilter(loader));
                 }
-                if (!queryParams.isEmpty()) {
-                    urlBuilder.append("?").append(String.join("&", queryParams));
-                }
+                String url = BASE_URL + "/project/" + modIdOrSlug + "/version"
+                        + (queryParams.isEmpty() ? "" : "?" + String.join("&", queryParams));
 
-                String response = get(urlBuilder.toString());
+                String response = get(url);
                 JsonArray array = JsonParser.parseString(response).getAsJsonArray();
                 if (array.size() > 0) {
                     return parseModVersion(array.get(0).getAsJsonObject());
@@ -527,12 +552,28 @@ public class ModrinthService {
     }
 
     /**
-     * 下载 Mod 文件
+     * 下载 Mod 文件。
+     *
+     * <p>目标文件已存在时直接返回该路径，不再覆盖：同名 jar 覆盖会造成
+     * 装了两遍、版本互相顶掉，甚至把新版本退回旧版本。</p>
      */
     public CompletableFuture<Path> downloadModAsync(String downloadUrl, Path savePath, Consumer<DownloadProgress> progressCallback) {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 Files.createDirectories(savePath.getParent());
+
+                if (Files.isRegularFile(savePath) && Files.size(savePath) > 0) {
+                    if (progressCallback != null) {
+                        DownloadProgress skipped = new DownloadProgress();
+                        skipped.bytesReceived = Files.size(savePath);
+                        skipped.totalBytes = skipped.bytesReceived;
+                        skipped.fileName = savePath.getFileName().toString();
+                        skipped.percentage = 100;
+                        skipped.status = "已存在，跳过";
+                        progressCallback.accept(skipped);
+                    }
+                    return savePath;
+                }
 
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(downloadUrl))
@@ -610,6 +651,33 @@ public class ModrinthService {
     }
 
     // ========== 工具方法 ==========
+
+    /**
+     * 目录里是否已经装过某个项目。
+     *
+     * <p>按文件名前缀判断：Modrinth 的文件名基本都是
+     * {@code <项目名>-<版本>.jar}，例如 {@code fabric-api-0.92.2+1.20.1.jar}。
+     * 用于前置依赖与资源包的去重，避免同一项目装两份。</p>
+     */
+    public static boolean looksInstalled(Path directory, String slug, String marketName) {
+        if (directory == null || !Files.isDirectory(directory)) {
+            return false;
+        }
+        String normalizedSlug = slug == null ? "" : slug.toLowerCase(Locale.ROOT).trim();
+        String normalizedName = marketName == null ? "" : marketName.toLowerCase(Locale.ROOT).trim();
+        if (normalizedSlug.isEmpty() && normalizedName.isEmpty()) {
+            return false;
+        }
+        try (java.util.stream.Stream<Path> stream = Files.list(directory)) {
+            return stream.filter(Files::isRegularFile)
+                    .map(path -> path.getFileName().toString().toLowerCase(Locale.ROOT))
+                    .filter(name -> name.endsWith(".jar") || name.endsWith(".zip"))
+                    .anyMatch(name -> (!normalizedSlug.isEmpty() && name.startsWith(normalizedSlug))
+                            || (!normalizedName.isEmpty() && name.startsWith(normalizedName)));
+        } catch (Exception e) {
+            return false;
+        }
+    }
 
     /**
      * 获取支持的加载器列表
@@ -742,6 +810,16 @@ public class ModrinthService {
         }
 
         return version;
+    }
+
+    /**
+     * 把单个过滤器值编码成 Modrinth 需要的 JSON 数组形式。
+     *
+     * <p>例如 {@code 1.21.1} 变成 {@code %5B%221.21.1%22%5D}，
+     * 也就是编好码的 {@code ["1.21.1"]}。</p>
+     */
+    private static String encodeQueryFilter(String value) {
+        return URLEncoder.encode("[\"" + value + "\"]", StandardCharsets.UTF_8);
     }
 
     private String getString(JsonObject obj, String key) {

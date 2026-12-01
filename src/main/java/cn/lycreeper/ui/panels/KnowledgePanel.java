@@ -12,7 +12,6 @@ import java.awt.event.ComponentEvent;
 import java.net.URI;
 import java.util.List;
 
-/** 杂志页：抓最新正式版的文章，保留原版生存知识入口 */
 public class KnowledgePanel extends JPanel {
 
     private JPanel contentPanel;
@@ -247,11 +246,7 @@ public class KnowledgePanel extends JPanel {
         versionPill.setFont(UiKit.TINY_FONT);
         metaRow.add(typePill);
         metaRow.add(versionPill);
-        if (article.translated()) {
-            JLabel translatedPill = UiKit.pill("机翻", UiKit.MUTED, UiKit.SURFACE_SOFT);
-            translatedPill.setFont(UiKit.TINY_FONT);
-            metaRow.add(translatedPill);
-        }
+
 
         if (!article.published().isBlank()) {
             JLabel dateLabel = new JLabel("发布于 " + article.published());
@@ -302,7 +297,7 @@ public class KnowledgePanel extends JPanel {
         actionRow.setOpaque(false);
         actionRow.setAlignmentX(LEFT_ALIGNMENT);
 
-        JButton readButton = UiKit.smallButton("查看原文（含图片与视频）", UiKit.PRIMARY);
+        JButton readButton = UiKit.smallButton("查看原文", UiKit.PRIMARY);
         readButton.setPreferredSize(new Dimension(190, 32));
         readButton.setFocusable(false);
         readButton.addActionListener(e -> openCurrentArticle());
@@ -427,7 +422,7 @@ public class KnowledgePanel extends JPanel {
     }
 
     private JButton createLinkButton(String title, String subtitle, String url) {
-        String html = "<html><center><font color='#1370F3'><b>" + escapeHtml(title)
+        String html = "<html><center><font color='#FFFFFF'><b>" + escapeHtml(title)
                 + "</b></font><br><font color='#737373' size='2'>" + escapeHtml(subtitle)
                 + "</font></center></html>";
         UiKit.RoundedButton button = new UiKit.RoundedButton(html, UiKit.SURFACE_SOFT,

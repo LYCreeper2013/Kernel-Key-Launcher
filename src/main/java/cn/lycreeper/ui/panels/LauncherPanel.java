@@ -108,10 +108,6 @@ public class LauncherPanel extends JPanel {
     //
     // 只放不随主题色变的中性色，主题色直接读 UiKit
     // 就固化了旧值，换了主题色后本页面依然显示老配色。
-    private static final Color WARNING_COLOR = UiKit.WARNING;
-    private static final Color BG_COLOR = UiKit.BG;
-    private static final Color CARD_BG = UiKit.CARD_BG;
-    private static final Color BORDER_COLOR = UiKit.BORDER;
     private static final Font LABEL_FONT = UiKit.LABEL_FONT;
     private static final Font BOLD_FONT = UiKit.BOLD_FONT;
     private static final Font TITLE_FONT = UiKit.TITLE_FONT;
@@ -145,7 +141,7 @@ public class LauncherPanel extends JPanel {
     public LauncherPanel() {
         applyGameDir();
         setLayout(new BorderLayout());
-        setBackground(BG_COLOR);
+        setBackground(UiKit.BG);
         initUI();
         loadJavaVersions();
         loadGameVersions();
@@ -185,7 +181,7 @@ public class LauncherPanel extends JPanel {
         UiKit.installGlobalTheme();
 
         JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
-        mainPanel.setBackground(BG_COLOR);
+        mainPanel.setBackground(UiKit.BG);
         mainPanel.setBorder(BorderFactory.createEmptyBorder(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING));
 
         JPanel topPanel = createTopPanel();
@@ -228,7 +224,7 @@ public class LauncherPanel extends JPanel {
 
     /** 顶部工具条：左边选版本，右边放操作 */
     private JPanel createTopPanel() {
-        UiKit.RoundedPanel topPanel = new UiKit.RoundedPanel(CARD_BG, 12, BORDER_COLOR, 1);
+        UiKit.RoundedPanel topPanel = new UiKit.RoundedPanel(UiKit.CARD_BG, 12, UiKit.BORDER, 1);
         topPanel.setLayout(new BorderLayout(12, 0));
         topPanel.setBorder(new EmptyBorder(14, PAGE_PADDING, 14, PAGE_PADDING));
 
@@ -337,7 +333,7 @@ public class LauncherPanel extends JPanel {
     private JPanel createLeftPanel() {
         JPanel leftPanel = new ScrollablePanel();
         leftPanel.setLayout(new BoxLayout(leftPanel, BoxLayout.Y_AXIS));
-        leftPanel.setBackground(BG_COLOR);
+        leftPanel.setBackground(UiKit.BG);
         leftPanel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, PAGE_PADDING));
 
         // Java 设置卡片
@@ -553,19 +549,19 @@ public class LauncherPanel extends JPanel {
     private JPanel createLoginPanel() {
         JPanel loginPanel = new JPanel();
         loginPanel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
-        loginPanel.setBackground(CARD_BG);
+        loginPanel.setBackground(UiKit.CARD_BG);
         loginPanel.setLayout(new BoxLayout(loginPanel, BoxLayout.Y_AXIS));
 
         // 登录方式选择
         JPanel radioPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 5));
-        radioPanel.setBackground(CARD_BG);
+        radioPanel.setBackground(UiKit.CARD_BG);
 
         offlineRadio = new JRadioButton("离线登录", true);
         microsoftRadio = new JRadioButton("正版登录");
         offlineRadio.setFont(LABEL_FONT);
         microsoftRadio.setFont(LABEL_FONT);
-        offlineRadio.setBackground(CARD_BG);
-        microsoftRadio.setBackground(CARD_BG);
+        offlineRadio.setBackground(UiKit.CARD_BG);
+        microsoftRadio.setBackground(UiKit.CARD_BG);
 
         ButtonGroup loginGroup = new ButtonGroup();
         loginGroup.add(offlineRadio);
@@ -579,7 +575,7 @@ public class LauncherPanel extends JPanel {
 
         // 离线登录面板
         offlinePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
-        offlinePanel.setBackground(CARD_BG);
+        offlinePanel.setBackground(UiKit.CARD_BG);
         JLabel nameLabel = new JLabel("玩家名");
         nameLabel.setFont(UiKit.SMALL_FONT);
         nameLabel.setForeground(UiKit.TEXT_SECONDARY);
@@ -717,12 +713,12 @@ public class LauncherPanel extends JPanel {
     private JPanel createMicrosoftPanel() {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBackground(CARD_BG);
+        panel.setBackground(UiKit.CARD_BG);
         panel.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
 
         // 头像显示
         JPanel avatarPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
-        avatarPanel.setBackground(CARD_BG);
+        avatarPanel.setBackground(UiKit.CARD_BG);
 
         microsoftAvatarLabel = new JLabel();
         microsoftAvatarLabel.setPreferredSize(new Dimension(68, 68));
@@ -737,7 +733,7 @@ public class LauncherPanel extends JPanel {
         // 用户信息区域
         JPanel infoWrapper = new JPanel();
         infoWrapper.setLayout(new BoxLayout(infoWrapper, BoxLayout.Y_AXIS));
-        infoWrapper.setBackground(CARD_BG);
+        infoWrapper.setBackground(UiKit.CARD_BG);
 
         microsoftUsernameLabel = new JLabel("未登录");
         microsoftUsernameLabel.setFont(BOLD_FONT);
@@ -755,7 +751,7 @@ public class LauncherPanel extends JPanel {
 
         // 按钮面板
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
-        buttonPanel.setBackground(CARD_BG);
+        buttonPanel.setBackground(UiKit.CARD_BG);
 
         microsoftLoginBtn = UiKit.smallButton("登录", UiKit.PRIMARY);
         microsoftCancelBtn = UiKit.smallSecondaryButton("取消");
@@ -795,14 +791,14 @@ public class LauncherPanel extends JPanel {
     }
 
     private JPanel createRightPanel() {
-        UiKit.RoundedPanel rightPanel = new UiKit.RoundedPanel(CARD_BG, 12, BORDER_COLOR, 1);
+        UiKit.RoundedPanel rightPanel = new UiKit.RoundedPanel(UiKit.CARD_BG, 12, UiKit.BORDER, 1);
         rightPanel.setLayout(new BorderLayout());
 
         // 日志标题
         JPanel titlePanel = new JPanel(new BorderLayout(8, 0));
         titlePanel.setOpaque(false);
         titlePanel.setBorder(new CompoundBorder(
-                new MatteBorder(0, 0, 1, 0, BORDER_COLOR),
+                new MatteBorder(0, 0, 1, 0, UiKit.BORDER),
                 new EmptyBorder(14, PAGE_PADDING, 14, PAGE_PADDING)
         ));
 
@@ -1268,7 +1264,7 @@ public class LauncherPanel extends JPanel {
             if (versions.isEmpty()) {
                 gameVersionCombo.setEnabled(false);
                 modLoaderStatusLabel.setText("尚未安装任何版本，请到「下载」页安装");
-                modLoaderStatusLabel.setForeground(WARNING_COLOR);
+                modLoaderStatusLabel.setForeground(UiKit.WARNING);
                 addLog("未找到任何游戏版本");
                 return;
             }

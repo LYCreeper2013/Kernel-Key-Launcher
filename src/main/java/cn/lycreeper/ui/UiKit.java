@@ -84,22 +84,215 @@ public final class UiKit {
     public static Color PRIMARY_PALE = new Color(0xF3F4F6);
     public static Color PRIMARY_SOFT = new Color(0xE5E7EB);
 
-    // 中性色与语义色不随主题色变化，保持只读。
-    public static final Color TEXT = new Color(0x111827);
-    public static final Color TEXT_SECONDARY = new Color(0x6B7280);
-    public static final Color MUTED = new Color(0x9CA3AF);
-    public static final Color BG = new Color(0xF9FAFB);
-    public static final Color CARD_BG = Color.WHITE;
-    public static final Color SURFACE_SOFT = new Color(0xF3F4F6);
-    public static final Color BORDER = new Color(0xE5E7EB);
-    public static final Color BORDER_STRONG = new Color(0xD1D5DB);
+    // 中性色：随深浅主题切换，因此是可变字段而不是常量。
+    public static Color TEXT = new Color(0x111827);
+    public static Color TEXT_SECONDARY = new Color(0x6B7280);
+    public static Color MUTED = new Color(0x9CA3AF);
+    public static Color BG = new Color(0xF9FAFB);
+    public static Color CARD_BG = Color.WHITE;
+    public static Color SURFACE_SOFT = new Color(0xF1F2F4);
+    public static Color BORDER = new Color(0xE5E7EB);
+    public static Color BORDER_STRONG = new Color(0xD1D5DB);
+
+    // 语义色只跟主题色有关，深浅模式下保持不变。
     public static final Color SUCCESS = new Color(0x6B7280);
     public static final Color SUCCESS_DARK = new Color(0x4B5563);
     public static final Color DANGER = new Color(0x374151);
     public static final Color DANGER_DARK = new Color(0x1F2937);
     public static final Color WARNING = new Color(0x9CA3AF);
-    public static final Color NEUTRAL = new Color(0xF3F4F6);
-    public static final Color DARK = new Color(0x111827);
+    public static Color NEUTRAL = new Color(0xF2F3F5);
+    public static Color DARK = new Color(0x111827);
+
+    // ==================== 深浅主题 ====================
+
+    /** 当前是否深色模式。 */
+    private static volatile boolean darkMode;
+
+    /** 浅色模式下的中性色，切回浅色时用它还原。 */
+    private static final Color[] LIGHT_NEUTRALS = {
+            new Color(0x111827),  // TEXT
+            new Color(0x6B7280),  // TEXT_SECONDARY
+            new Color(0x9CA3AF),  // MUTED
+            new Color(0xF9FAFB),  // BG
+            Color.WHITE,          // CARD_BG
+            // 注意：这两个值不能等于默认强调色的 PRIMARY_PALE（#F3F4F6），
+            // 否则换色映射会撞键，悬停色与卡片内底色无法区分。
+            new Color(0xF1F2F4),  // SURFACE_SOFT
+            new Color(0xE5E7EB),  // BORDER
+            new Color(0xD1D5DB),  // BORDER_STRONG
+            new Color(0xF2F3F5),  // NEUTRAL（与 SURFACE_SOFT 错开，映射表键唯一）
+            new Color(0x111827),  // DARK
+    };
+
+    /** 深色模式下的中性色，与上面一一对应。 */
+    private static final Color[] DARK_NEUTRALS = {
+            new Color(0xF1F5F9),  // TEXT
+            new Color(0xA3AEC0),  // TEXT_SECONDARY
+            new Color(0x7C8AA0),  // MUTED
+            new Color(0x11161F),  // BG
+            new Color(0x1A212D),  // CARD_BG
+            new Color(0x1F2733),  // SURFACE_SOFT
+            new Color(0x2D3748),  // BORDER
+            new Color(0x3D4A5E),  // BORDER_STRONG
+            new Color(0x232C3A),  // NEUTRAL（与 SURFACE_SOFT 必须错开，映射表键唯一）
+
+            new Color(0xF1F5F9),  // DARK（深色模式下作为高对比前景用）
+    };
+
+    /** 当前是否是深色模式。 */
+    public static boolean isDarkMode() {
+        return darkMode;
+    }
+
+    /**
+     * 切换深浅主题。
+     *
+     * <p>只调中性色，主题色（PRIMARY 系列）保持用户所选；
+     * 已经构建好的组件通过「旧色 → 新色」映射就地改掉，不需要重启。
+     * 同时同步 UIManager，之后新建的控件也是新配色。</p>
+     */
+    public static synchronized void applyDarkMode(boolean dark) {
+        if (darkMode == dark) {
+            return;
+        }
+
+        Color[] from = dark ? LIGHT_NEUTRALS : DARK_NEUTRALS;
+        Color[] to = dark ? DARK_NEUTRALS : LIGHT_NEUTRALS;
+
+        // 强调色派生色在切换前后也会变（深色下要压暗）。
+        // 已构建的按钮把悬停底色存成了 PRIMARY_PALE 的副本，
+        // 不把这一组也放进映射，悬停时还是浅色。
+        Color oldPale = PRIMARY_PALE;
+        Color oldSoft = PRIMARY_SOFT;
+        Color oldLight = PRIMARY_LIGHT;
+        Color oldDark = PRIMARY_DARK;
+
+        java.util.Map<Integer, Color> mapping = new java.util.HashMap<>();
+        for (int i = 0; i < from.length; i++) {
+            mapping.put(from[i].getRGB(), to[i]);
+        }
+        darkMode = dark;
+
+        TEXT = to[0];
+        TEXT_SECONDARY = to[1];
+        MUTED = to[2];
+        BG = to[3];
+        CARD_BG = to[4];
+        SURFACE_SOFT = to[5];
+        BORDER = to[6];
+        BORDER_STRONG = to[7];
+        NEUTRAL = to[8];
+        DARK = to[9];
+
+        // 深色底上主题色的浅色版本要压暗，否则选中态发白
+        rebaseAccentForMode();
+
+        // 派生色按「旧值 → 新值」补进映射
+        putIfChanged(mapping, oldPale, PRIMARY_PALE);
+        putIfChanged(mapping, oldSoft, PRIMARY_SOFT);
+        putIfChanged(mapping, oldLight, PRIMARY_LIGHT);
+        putIfChanged(mapping, oldDark, PRIMARY_DARK);
+
+        if (!themeInstalled) {
+            return;
+        }
+
+        installNeutralDefaults();
+        refreshAccentDependentDefaults();
+
+        // 记下映射，供各面板收到主题事件后主动刷新自己
+        lastMapping = mapping;
+
+        Runnable repaintAll = () -> {
+            for (java.awt.Window window : java.awt.Window.getWindows()) {
+                retintTree(window, mapping);
+                repaintTree(window);
+            }
+        };
+        if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+            repaintAll.run();
+        } else {
+            javax.swing.SwingUtilities.invokeLater(repaintAll);
+        }
+        cn.lycreeper.ui.VersionEvents.fireThemeChanged();
+    }
+
+    /** 两色不同才写进映射，避免自己映射自己 */
+    private static void putIfChanged(java.util.Map<Integer, Color> mapping,
+                                     Color from, Color to) {
+        if (from == null || to == null || from.getRGB() == to.getRGB()) {
+            return;
+        }
+        mapping.put(from.getRGB(), to);
+    }
+
+    /** 深色模式下把主题色的浅色派生压暗，避免出现白块。 */
+    private static void rebaseAccentForMode() {
+        Color base = PRIMARY;
+        if (darkMode) {
+            PRIMARY_DARK = mix(base, Color.BLACK, 0.20f);
+            PRIMARY_LIGHT = mix(base, Color.WHITE, 0.35f);
+            // 选中底色要贴近卡片底色，不能是白
+            PRIMARY_PALE = mix(base, CARD_BG, 0.80f);
+            PRIMARY_SOFT = mix(base, CARD_BG, 0.62f);
+        } else if (base.equals(DEFAULT_ACCENT)) {
+            PRIMARY_DARK = new Color(0x1F2937);
+            PRIMARY_LIGHT = new Color(0x9CA3AF);
+            PRIMARY_PALE = new Color(0xF3F4F6);
+            PRIMARY_SOFT = new Color(0xE5E7EB);
+        } else {
+            PRIMARY_DARK = mix(base, Color.BLACK, 0.22f);
+            PRIMARY_LIGHT = mix(base, Color.WHITE, 0.55f);
+            PRIMARY_PALE = mix(base, Color.WHITE, 0.92f);
+            PRIMARY_SOFT = mix(base, Color.WHITE, 0.82f);
+        }
+    }
+
+    /** 把中性色相关的 UIManager 默认值重新写一遍。 */
+    private static void installNeutralDefaults() {
+        UIManager.put("Label.foreground", TEXT);
+        UIManager.put("Label.disabledForeground", MUTED);
+        UIManager.put("Panel.background", BG);
+        UIManager.put("Button.background", CARD_BG);
+        UIManager.put("Button.foreground", TEXT);
+        UIManager.put("Button.disabledText", MUTED);
+        UIManager.put("CheckBox.foreground", TEXT);
+        UIManager.put("RadioButton.foreground", TEXT);
+        UIManager.put("ComboBox.background", CARD_BG);
+        UIManager.put("ComboBox.foreground", TEXT);
+        UIManager.put("ComboBox.selectionForeground", TEXT);
+        UIManager.put("TextField.background", CARD_BG);
+        UIManager.put("TextField.foreground", TEXT);
+        UIManager.put("TextField.selectionForeground", TEXT);
+        UIManager.put("PasswordField.background", CARD_BG);
+        UIManager.put("PasswordField.foreground", TEXT);
+        UIManager.put("TextArea.background", CARD_BG);
+        UIManager.put("TextArea.foreground", TEXT);
+        UIManager.put("List.background", CARD_BG);
+        UIManager.put("List.foreground", TEXT);
+        UIManager.put("List.selectionForeground", TEXT);
+        UIManager.put("Table.background", CARD_BG);
+        UIManager.put("Table.foreground", TEXT);
+        UIManager.put("Table.selectionForeground", TEXT);
+        UIManager.put("Table.gridColor", BORDER);
+        UIManager.put("TableHeader.background", SURFACE_SOFT);
+        UIManager.put("TableHeader.foreground", TEXT_SECONDARY);
+        UIManager.put("ScrollPane.background", BG);
+        UIManager.put("Viewport.background", CARD_BG);
+        UIManager.put("ProgressBar.selectionBackground", TEXT);
+        UIManager.put("SplitPane.background", BG);
+        UIManager.put("TabbedPane.background", BG);
+        UIManager.put("TabbedPane.foreground", TEXT_SECONDARY);
+        UIManager.put("TabbedPane.selected", CARD_BG);
+        UIManager.put("ToolTip.background", TEXT);
+        UIManager.put("ToolTip.foreground", darkMode ? new Color(0x11161F) : Color.WHITE);
+        UIManager.put("OptionPane.background", CARD_BG);
+        UIManager.put("OptionPane.messageForeground", TEXT);
+        UIManager.put("Menu.background", CARD_BG);
+        UIManager.put("MenuItem.background", CARD_BG);
+        UIManager.put("MenuItem.selectionForeground", TEXT);
+        UIManager.put("TitledBorder.titleColor", TEXT);
+    }
 
     // ==================== 字体 ====================
 
@@ -247,7 +440,7 @@ public final class UiKit {
     private UiKit() {
     }
 
-    /** 按配置的主题色初始化，要在 installGlobalTheme 之前调 */
+    /** 按配置的主题色与深浅模式初始化，要在 installGlobalTheme 之前调 */
     public static synchronized void initAccentFromConfig() {
         String hex = null;
         try {
@@ -255,6 +448,29 @@ public final class UiKit {
         } catch (RuntimeException ignored) {
             // 配置不可读时用默认色
         }
+
+        // 先把深浅模式定下来，主题色的派生色才能按对的底色算
+        boolean dark = false;
+        try {
+            dark = cn.lycreeper.core.LauncherConfig.get().isDarkMode();
+        } catch (RuntimeException ignored) {
+            // 配置不可读时用浅色
+        }
+        if (dark != darkMode) {
+            darkMode = dark;
+            Color[] to = dark ? DARK_NEUTRALS : LIGHT_NEUTRALS;
+            TEXT = to[0];
+            TEXT_SECONDARY = to[1];
+            MUTED = to[2];
+            BG = to[3];
+            CARD_BG = to[4];
+            SURFACE_SOFT = to[5];
+            BORDER = to[6];
+            BORDER_STRONG = to[7];
+            NEUTRAL = to[8];
+            DARK = to[9];
+        }
+
         applyAccent(parseHex(hex));
     }
 
@@ -295,17 +511,8 @@ public final class UiKit {
         Color oldSoft = PRIMARY_SOFT;
 
         PRIMARY = base;
-        if (base.equals(DEFAULT_ACCENT)) {
-            PRIMARY_DARK = new Color(0x1F2937);
-            PRIMARY_LIGHT = new Color(0x9CA3AF);
-            PRIMARY_PALE = new Color(0xF3F4F6);
-            PRIMARY_SOFT = new Color(0xE5E7EB);
-        } else {
-            PRIMARY_DARK = mix(base, Color.BLACK, 0.22f);
-            PRIMARY_LIGHT = mix(base, Color.WHITE, 0.55f);
-            PRIMARY_PALE = mix(base, Color.WHITE, 0.92f);
-            PRIMARY_SOFT = mix(base, Color.WHITE, 0.82f);
-        }
+        // 派生色要考虑当前深浅模式：深色底上不能再用接近白色的浅色版
+        rebaseAccentForMode();
 
         boolean paletteChanged = !oldPrimary.equals(PRIMARY)
                 || !oldDark.equals(PRIMARY_DARK)
@@ -1202,6 +1409,12 @@ public final class UiKit {
         /** 运行时替换填充色（主题色预览用）。 */
         public void setAccent(Color newFill) {
             this.fill = newFill;
+            repaint();
+        }
+
+        /** 运行时替换描边色（主题小样高亮用）。 */
+        public void setStroke(Color newStroke) {
+            this.stroke = newStroke;
             repaint();
         }
 

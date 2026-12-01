@@ -105,7 +105,7 @@ public class ModManagerDialog extends JDialog {
         center.add(toolbar, BorderLayout.NORTH);
 
         modList.setFont(UiKit.LABEL_FONT);
-        modList.setBackground(Color.WHITE);
+        modList.setBackground(UiKit.CARD_BG);
         modList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         modList.setSelectionBackground(UiKit.PRIMARY_PALE);
         modList.setSelectionForeground(UiKit.PRIMARY_DARK);

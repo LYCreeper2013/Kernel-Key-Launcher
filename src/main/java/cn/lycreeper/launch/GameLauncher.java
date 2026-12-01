@@ -30,7 +30,7 @@ import java.util.Map;
 public final class GameLauncher {
 
     /** 启动器版本号，写进 -Dminecraft.launcher.version */
-    public static final String LAUNCHER_VERSION = "1.1.0";
+    public static final String LAUNCHER_VERSION = "1.3.0";
 
     /** 游戏进程的输出编码，跟随系统本地编码，中文 Windows 是 GBK */
     private static final Charset OUTPUT_CHARSET = nativeCharset();
@@ -49,10 +49,13 @@ public final class GameLauncher {
     public static final ProcessListener NOOP_LISTENER = new ProcessListener() {
         @Override
         public void onGameStarted(Process process) {
+            System.out.println("Game Started ID:"+process.pid());
+            System.out.println(process);
         }
 
         @Override
         public void onGameOutput(String line) {
+
         }
 
         @Override
@@ -264,7 +267,7 @@ public final class GameLauncher {
                     if (value.contains("${classpath}")) {
                         hasClasspath = true;
                     }
-                    command.add(substitute(value, placeholders));
+                    command.add(substituteJvmArg(value, placeholders, versionJar));
                 }
             }
             // JSON 里没给 natives/classpath 就自己补
@@ -398,9 +401,67 @@ public final class GameLauncher {
         return features;
     }
 
+    /**
+     * 替换 JVM 参数里的占位符，并修正 Forge 的 ignoreList。
+     *
+     * <p>Forge 的版本 JSON 里写的是
+     * {@code -DignoreList=...,forge-,${version_name}.jar}，本意是让 ModLauncher
+     * 跳过「整合包自己的 jar」。但 {@code ${version_name}} 是整合包版本名，
+     * 客户端本体却继承自父版本，实际 jar 是 {@code <父版本>.jar}。
+     * 于是列表里那一项指向不存在的文件，真实的客户端 jar 反而没被忽略，
+     * ModLauncher 把它当成普通模块去解析，就会撞上
+     * {@code Modules minecraft and _1._20._1 export package ...} 之类的
+     * ResolutionException（模组自带的 LuaJ 与它抢同一个包）。</p>
+     *
+     * <p>这里把该项换成实际使用的 jar 文件名。父版本等于自身时
+     * 原值本来就正确，无需改动。</p>
+     */
+    private String substituteJvmArg(String value, Map<String, String> placeholders,
+                                    Path versionJar) {
+        String result = substitute(value, placeholders);
+        if (!result.startsWith("-DignoreList=") || versionJar == null) {
+            return result;
+        }
+        String actual = versionJar.getFileName().toString();
+        String prefix = "-DignoreList=";
+        String list = result.substring(prefix.length());
+
+        // 逐项检查：把「形如 <版本名>.jar 但文件不存在」的项换成实际 jar 名
+        String[] items = list.split(",");
+        boolean changed = false;
+        for (int i = 0; i < items.length; i++) {
+            String item = items[i];
+            if (item.isBlank() || !item.endsWith(".jar")) {
+                continue;
+            }
+            if (item.equals(actual)) {
+                // 已经是实际 jar 名，无需处理
+                continue;
+            }
+            // 该 jar 在 versions 目录里不存在，说明是「整合包名.jar」这类占位
+            if (!versionJarNameExists(item)) {
+                items[i] = actual;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return result;
+        }
+        return prefix + String.join(",", items);
+    }
+
+    /** versions 目录下是否存在名为 fileName 的 jar */
+    private boolean versionJarNameExists(String fileName) {
+        if (fileName == null || fileName.isBlank()) {
+            return false;
+        }
+        String id = fileName.substring(0, fileName.length() - ".jar".length());
+        Path candidate = LauncherPaths.versionDir(gameDir, id).resolve(fileName);
+        return Files.isRegularFile(candidate);
+    }
+
     private Map<String, String> placeholders(String versionId, LaunchOptions options, VersionJson version,
-                                             Path nativesDir, String classpath, Path launchDir) {
-        String uuid = options.uuid == null ? "" : options.uuid.replace("-", "").toLowerCase(Locale.ROOT);
+                                             Path nativesDir, String classpath, Path launchDir) {        String uuid = options.uuid == null ? "" : options.uuid.replace("-", "").toLowerCase(Locale.ROOT);
         String token = options.accessToken == null ? "" : options.accessToken;
         Map<String, String> map = new HashMap<>();
         map.put("auth_player_name", options.playerName);

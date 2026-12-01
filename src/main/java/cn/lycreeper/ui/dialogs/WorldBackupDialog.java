@@ -91,7 +91,7 @@ public class WorldBackupDialog extends JDialog {
         center.add(toolbar, BorderLayout.NORTH);
 
         worldList.setFont(UiKit.LABEL_FONT);
-        worldList.setBackground(Color.WHITE);
+        worldList.setBackground(UiKit.CARD_BG);
         worldList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         worldList.setSelectionBackground(UiKit.PRIMARY_PALE);
         worldList.setSelectionForeground(UiKit.PRIMARY_DARK);

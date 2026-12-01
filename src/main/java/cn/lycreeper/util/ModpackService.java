@@ -117,6 +117,8 @@ public class ModpackService {
         public String id;
         public String name;
         public String versionNumber;
+        /** release / beta / alpha */
+        public String versionType = "release";
         public List<String> gameVersions = new ArrayList<>();
         public List<String> loaders = new ArrayList<>();
         public List<ModpackFile> files = new ArrayList<>();
@@ -1228,6 +1230,8 @@ public class ModpackService {
         version.id = getString(obj, "id");
         version.name = getString(obj, "name");
         version.versionNumber = getString(obj, "version_number");
+        String type = getString(obj, "version_type");
+        version.versionType = type == null || type.isBlank() ? "release" : type;
         version.datePublished = getString(obj, "date_published");
         version.gameVersions = getStringList(obj, "game_versions");
         version.loaders = getStringList(obj, "loaders");

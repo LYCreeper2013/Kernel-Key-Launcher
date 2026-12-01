@@ -73,6 +73,7 @@ import cn.lycreeper.util.ModpackService.ModpackVersion;
 import cn.lycreeper.util.ModrinthService;
 import cn.lycreeper.util.ModrinthService.ModSearchResult;
 import cn.lycreeper.util.ModrinthService.ModVersion;
+import cn.lycreeper.version.LoaderType;
 import cn.lycreeper.version.VersionManager;
 import cn.lycreeper.version.VersionManifest;
 
@@ -353,6 +354,7 @@ public class DownloadPanel extends JPanel {
     private void initUI() {
         tabbedPane = createStyledTabbedPane();
 
+        // 左侧导航不放图标，保持和其它页面的导航条一致
         tabbedPane.addTab("Minecraft", createMinecraftTab());
         tabbedPane.addTab("模组", createModTab());
         tabbedPane.addTab("整合包", createModpackTab());
@@ -740,8 +742,9 @@ public class DownloadPanel extends JPanel {
         return list;
     }
 
-    /** 版本行：版本号 + 已安装状态胶囊。 */
+    /** 版本行：类型图标 + 版本号 + 已安装状态胶囊。 */
     private class VersionListCellRenderer extends JPanel implements ListCellRenderer<String> {
+        private final JLabel iconLabel = new JLabel();
         private final JLabel nameLabel = new JLabel();
         private final JLabel badge = UiKit.pill("已安装", UiKit.SUCCESS_DARK,
                 UiKit.PRIMARY_PALE);
@@ -749,9 +752,17 @@ public class DownloadPanel extends JPanel {
         private VersionListCellRenderer() {
             super(new BorderLayout(8, 0));
             setOpaque(true);
-            setBorder(new EmptyBorder(3, 10, 3, 10));
+            setBorder(new EmptyBorder(3, 8, 3, 10));
             nameLabel.setFont(LABEL_FONT);
-            add(nameLabel, BorderLayout.CENTER);
+            iconLabel.setPreferredSize(new Dimension(22, UiKit.ROW_HEIGHT - 6));
+            iconLabel.setHorizontalAlignment(SwingConstants.CENTER);
+
+            JPanel left = new JPanel(new BorderLayout(6, 0));
+            left.setOpaque(false);
+            left.add(iconLabel, BorderLayout.WEST);
+            left.add(nameLabel, BorderLayout.CENTER);
+
+            add(left, BorderLayout.CENTER);
             add(badge, BorderLayout.EAST);
         }
 
@@ -762,9 +773,35 @@ public class DownloadPanel extends JPanel {
             nameLabel.setText(value);
             setBackground(isSelected ? UiKit.PRIMARY_PALE : UiKit.CARD_BG);
             nameLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT);
+
+            // 正式版 / 预览版 / Alpha / Beta 各用对应小图标
+            UiKit.VersionBadge type = badgeOf(value);
+            iconLabel.setIcon(UiKit.versionIcon(type, 18));
+            iconLabel.setToolTipText(type == null ? null : type.label);
+
             badge.setVisible(installedIds.contains(value));
             return this;
         }
+    }
+
+    /** 查这个版本 ID 在清单里的类型；找不到就按正式版处理 */
+    private UiKit.VersionBadge badgeOf(String versionId) {
+        if (allVersions != null) {
+            for (VersionManifest.ManifestVersion entry : allVersions) {
+                if (entry.id().equals(versionId)) {
+                    return UiKit.VersionBadge.ofManifestType(entry.type());
+                }
+            }
+        }
+        // 清单里没有（比如刚装的自定义版本），按命名猜一下
+        String id = versionId == null ? "" : versionId.toLowerCase(Locale.ROOT);
+        if (id.contains("alpha")) {
+            return UiKit.VersionBadge.OLD_ALPHA;
+        }
+        if (id.contains("beta")) {
+            return UiKit.VersionBadge.OLD_BETA;
+        }
+        return UiKit.VersionBadge.RELEASE;
     }
 
     private JPanel createLoadingOverlay(String text) {
@@ -1192,6 +1229,70 @@ public class DownloadPanel extends JPanel {
                 });
     }
 
+    /** 目标版本对应的基础游戏版本，例如 1.20.1；根目录或读不到时返回空串 */
+    /**
+     * 目标版本对应的 Minecraft 版本号。
+     *
+     * <p>先走 {@link VersionResolver#deepBaseVersion}：整合包常见 PCL 导出格式，
+     * 没有 inheritsFrom，MC 版本藏在 clientVersion / patches / jar 里，
+     * 只看继承链会拿到「黄铜协奏曲-1.2.0」这种包名，推荐就全失效了。</p>
+     */
+    private String targetBaseVersion(TargetOption target) {
+        if (target == null || target.rootDir() || target.id().isBlank()) {
+            return "";
+        }
+        String id = target.id();
+        try {
+            String deep = versionManager.resolver().deepBaseVersion(id);
+            if (deep != null && !deep.isBlank()) {
+                return deep.trim();
+            }
+        } catch (RuntimeException e) {
+            // 落回下面的清单信息
+        }
+        try {
+            return versionManager.find(id)
+                    .map(version -> version.baseVersion == null ? "" : version.baseVersion.trim())
+                    .orElse("");
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** 目标版本的加载器名，例如 forge；原版返回空串 */
+    /** 目标版本的加载器名；深度解析能识别 patches 里的加载器 */
+    private String targetLoaderName(TargetOption target) {
+        if (target == null || target.rootDir() || target.id().isBlank()) {
+            return "";
+        }
+        String id = target.id();
+        try {
+            LoaderType deep = versionManager.resolver().deepLoaderType(id);
+            if (deep != null && deep != LoaderType.VANILLA) {
+                return deep.id();
+            }
+        } catch (RuntimeException e) {
+            // 落回清单信息
+        }
+        try {
+            return versionManager.find(id)
+                    .filter(version -> version.loader != null
+                            && version.loader != LoaderType.VANILLA)
+                    .map(version -> version.loader.id())
+                    .orElse("");
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** 目标版本的显示文字，例如「1.20.1 · Forge」 */
+    private String targetLabelOf(TargetOption target) {
+        if (target == null || target.rootDir()) {
+            return "";
+        }
+        return target.label();
+    }
+
     private void openModDownloadDialog(ModSearchResult mod) {
         Window window = SwingUtilities.getWindowAncestor(this);
         Object selected = modTargetVersionCombo == null
@@ -1208,12 +1309,21 @@ public class DownloadPanel extends JPanel {
         warnIfIsolationOff(target);
         lastModLogPercent = -1;
 
+        // 从所选安装目录反推游戏版本与加载器，供弹窗按它们推荐
+        String targetGameVersion = targetBaseVersion(target);
+        String targetLoader = targetLoaderName(target);
+        String targetLabel = targetLabelOf(target);
+
         ModDownloadDialog dialog = new ModDownloadDialog(
                 window,
-                mod.title,
+                mod.getDisplayTitle(),
                 mod.slug,
                 mod.iconUrl,
-                modsDir.toString()
+                modsDir.toString(),
+                targetGameVersion,
+                targetLoader,
+                targetLabel,
+                mod.author
         );
 
         dialog.setDownloadCallback(new ModDownloadDialog.DownloadCallback() {
@@ -1673,23 +1783,34 @@ public class DownloadPanel extends JPanel {
         versionDialog.setSize(500, 400);
         versionDialog.setLocationRelativeTo(this);
 
-        DefaultListModel<String> listModel = new DefaultListModel<>();
+        DefaultListModel<ModpackVersion> listModel = new DefaultListModel<>();
         for (ModpackVersion v : versions) {
-            String display = v.versionNumber;
-            if (v.gameVersions != null && !v.gameVersions.isEmpty()) {
-                display += " (MC: " + String.join(", ", v.gameVersions) + ")";
-            }
-            if (v.loaders != null && !v.loaders.isEmpty()) {
-                display += " [" + String.join(", ", v.loaders) + "]";
-            }
-            listModel.addElement(display);
+            listModel.addElement(v);
         }
 
-        JList<String> versionList = new JList<>(listModel);
+        JList<ModpackVersion> versionList = new JList<>(listModel);
         versionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         versionList.setFont(LABEL_FONT);
         versionList.setBackground(UiKit.CARD_BG);
+        versionList.setFixedCellHeight(30);
         versionList.setSelectionBackground(UiKit.PRIMARY_PALE);
+        versionList.setSelectionForeground(UiKit.PRIMARY_DARK);
+        versionList.setCellRenderer(new VersionRowRenderer<ModpackVersion>() {
+            @Override
+            String versionOf(ModpackVersion v) {
+                return v.versionNumber;
+            }
+
+            @Override
+            UiKit.VersionBadge badgeOf(ModpackVersion v) {
+                return UiKit.badgeOfType(v.versionType);
+            }
+
+            @Override
+            String metaOf(ModpackVersion v) {
+                return loaderText(v.loaders) + "-" + gameText(v.gameVersions);
+            }
+        });
 
         JButton installBtn = createStyledButton("安装", UiKit.SUCCESS, Color.WHITE);
         installBtn.setEnabled(false);
@@ -1699,9 +1820,8 @@ public class DownloadPanel extends JPanel {
         });
 
         installBtn.addActionListener(e -> {
-            int index = versionList.getSelectedIndex();
-            if (index >= 0 && index < versions.size()) {
-                ModpackVersion selectedVersion = versions.get(index);
+            ModpackVersion selectedVersion = versionList.getSelectedValue();
+            if (selectedVersion != null) {
                 versionDialog.dispose();
                 startInstallation(info, selectedVersion.id);
             }
@@ -1982,7 +2102,8 @@ public class DownloadPanel extends JPanel {
         public Component getListCellRendererComponent(JList<? extends ModrinthService.ModSearchResult> list,
                                                       ModrinthService.ModSearchResult resource, int index,
                                                       boolean isSelected, boolean cellHasFocus) {
-            iconLabel.setIcon(UiKit.cachedRemoteIcon(resource.iconUrl, 32, 8, "/pack.png", list));
+            iconLabel.setIcon(UiKit.cachedRemoteIcon(resource.iconUrl, 32, 8,
+                    "/pack.png", list));
 
             // 有中文标题就显示中文，原名作为副标题
             String displayTitle = resource.getDisplayTitle();
@@ -2249,23 +2370,34 @@ public class DownloadPanel extends JPanel {
         dialog.setSize(500, 400);
         dialog.setLocationRelativeTo(this);
 
-        DefaultListModel<String> listModel = new DefaultListModel<>();
+        DefaultListModel<ModrinthService.ModVersion> listModel = new DefaultListModel<>();
         for (ModrinthService.ModVersion v : versions) {
-            String display = v.versionNumber;
-            if (v.gameVersions != null && !v.gameVersions.isEmpty()) {
-                display += " (MC: " + String.join(", ", v.gameVersions) + ")";
-            }
-            if (v.loaders != null && !v.loaders.isEmpty()) {
-                display += " [" + String.join(", ", v.loaders) + "]";
-            }
-            listModel.addElement(display);
+            listModel.addElement(v);
         }
 
-        JList<String> versionList = new JList<>(listModel);
+        JList<ModrinthService.ModVersion> versionList = new JList<>(listModel);
         versionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         versionList.setFont(LABEL_FONT);
         versionList.setBackground(UiKit.CARD_BG);
+        versionList.setFixedCellHeight(30);
         versionList.setSelectionBackground(UiKit.PRIMARY_PALE);
+        versionList.setSelectionForeground(UiKit.PRIMARY_DARK);
+        versionList.setCellRenderer(new VersionRowRenderer<ModrinthService.ModVersion>() {
+            @Override
+            String versionOf(ModrinthService.ModVersion v) {
+                return v.versionNumber;
+            }
+
+            @Override
+            UiKit.VersionBadge badgeOf(ModrinthService.ModVersion v) {
+                return UiKit.badgeOfType(v.versionType);
+            }
+
+            @Override
+            String metaOf(ModrinthService.ModVersion v) {
+                return loaderText(v.loaders) + "-" + gameText(v.gameVersions);
+            }
+        });
 
         JButton installBtn = createStyledButton("下载", UiKit.SUCCESS, Color.WHITE);
         installBtn.setEnabled(false);
@@ -2275,9 +2407,8 @@ public class DownloadPanel extends JPanel {
         });
 
         installBtn.addActionListener(e -> {
-            int index = versionList.getSelectedIndex();
-            if (index >= 0 && index < versions.size()) {
-                ModrinthService.ModVersion selectedVersion = versions.get(index);
+            ModrinthService.ModVersion selectedVersion = versionList.getSelectedValue();
+            if (selectedVersion != null) {
                 dialog.dispose();
                 downloadResourceFile(resource, selectedVersion.id, targetDirName, targetDir);
             }
@@ -2412,7 +2543,8 @@ public class DownloadPanel extends JPanel {
         public Component getListCellRendererComponent(JList<? extends ModSearchResult> list,
                                                       ModSearchResult mod, int index,
                                                       boolean isSelected, boolean cellHasFocus) {
-            iconLabel.setIcon(UiKit.cachedRemoteIcon(mod.iconUrl, 32, 8, "/pack.png", list));
+            iconLabel.setIcon(UiKit.cachedRemoteIcon(mod.iconUrl, 32, 8,
+                    "/pack.png", list));
 
             // 有中文标题就显示中文，原名放到提示里
             String displayTitle = mod.getDisplayTitle();
@@ -2430,6 +2562,103 @@ public class DownloadPanel extends JPanel {
             downloadsLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.MUTED);
             return this;
         }
+    }
+
+    /**
+     * 版本行的通用渲染器：左侧「类型图标 + 版本号」，右侧「加载器-游戏版本」。
+     *
+     * <p>整合包、光影、资源包三处版本选择共用，保证格式一致。</p>
+     */
+    private abstract static class VersionRowRenderer<T> extends JPanel
+            implements ListCellRenderer<T> {
+
+        private final JLabel iconLabel = new JLabel();
+        private final JLabel versionLabel = new JLabel();
+        private final JLabel metaLabel = new JLabel();
+
+        VersionRowRenderer() {
+            super(new BorderLayout(8, 0));
+            setOpaque(true);
+            setBorder(new EmptyBorder(4, 10, 4, 12));
+
+            iconLabel.setPreferredSize(new Dimension(20, 22));
+            iconLabel.setHorizontalAlignment(SwingConstants.CENTER);
+            versionLabel.setFont(UiKit.LABEL_FONT);
+            metaLabel.setFont(UiKit.SMALL_FONT);
+
+            JPanel left = new JPanel(new BorderLayout(8, 0));
+            left.setOpaque(false);
+            left.add(iconLabel, BorderLayout.WEST);
+            left.add(versionLabel, BorderLayout.CENTER);
+
+            add(left, BorderLayout.CENTER);
+            add(metaLabel, BorderLayout.EAST);
+        }
+
+        abstract String versionOf(T value);
+
+        abstract UiKit.VersionBadge badgeOf(T value);
+
+        abstract String metaOf(T value);
+
+        @Override
+        public Component getListCellRendererComponent(JList<? extends T> list, T value,
+                                                      int index, boolean isSelected,
+                                                      boolean cellHasFocus) {
+            setBackground(isSelected ? UiKit.PRIMARY_PALE : UiKit.CARD_BG);
+            versionLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT);
+            metaLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT_SECONDARY);
+
+            if (value == null) {
+                iconLabel.setIcon(null);
+                versionLabel.setText("");
+                metaLabel.setText("");
+                return this;
+            }
+
+            iconLabel.setIcon(UiKit.versionIcon(badgeOf(value), 16));
+            versionLabel.setText(versionOf(value));
+            metaLabel.setText(metaOf(value));
+            return this;
+        }
+    }
+
+    /** 加载器列表转显示文字 */
+    private static String loaderText(List<String> loaders) {
+        if (loaders == null || loaders.isEmpty()) {
+            return "通用";
+        }
+        return loaders.stream()
+                .map(DownloadPanel::loaderDisplayName)
+                .distinct()
+                .collect(java.util.stream.Collectors.joining(" / "));
+    }
+
+    /** 游戏版本列表转显示文字 */
+    private static String gameText(List<String> games) {
+        if (games == null || games.isEmpty()) {
+            return "未知";
+        }
+        return String.join(", ", games);
+    }
+
+    /** 加载器显示名 */
+    private static String loaderDisplayName(String loader) {
+        if (loader == null) {
+            return "通用";
+        }
+        return switch (loader.toLowerCase(Locale.ROOT)) {
+            case "fabric" -> "Fabric";
+            case "forge" -> "Forge";
+            case "neoforge" -> "NeoForge";
+            case "quilt" -> "Quilt";
+            case "liteloader" -> "LiteLoader";
+            case "rift" -> "Rift";
+            case "datapack" -> "数据包";
+            case "iris" -> "Iris";
+            case "optifine" -> "OptiFine";
+            default -> loader;
+        };
     }
 
     /** 内容跟着视口宽度伸展 */

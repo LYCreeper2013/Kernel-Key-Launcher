@@ -6,70 +6,117 @@ import cn.lycreeper.util.ModrinthService.*;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.border.TitledBorder;
 import java.awt.*;
-import java.awt.event.*;
 import java.io.File;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
+/**
+ * Mod 下载对话框。
+ *
+ * <p>界面自上而下五块：Mod 图标、Mod 名称、Mod 作者、
+ * 「推荐版本」列表（按安装位置筛出）、「所有版本」列表。</p>
+ *
+ * <p>两个列表的每一行格式统一为
+ * {@code [类型图标] 版本号 …… 加载器-游戏版本}。</p>
+ */
 public class ModDownloadDialog extends JDialog {
 
-    // Mod 信息
+    // ==================== Mod 信息 ====================
+
     private final String modName;
     private final String modSlug;
     private final String iconUrl;
     private final String savePath;
+    /** 作者，下载页已知时传进来；为空时从详情接口补 */
+    private final String modAuthor;
 
-    // UI 组件
+    // ==================== UI 组件 ====================
+
     private JLabel modIconLabel;
     private JLabel modNameLabel;
-    private JLabel modSlugLabel;
-    private JLabel savePathLabel;
-    private JLabel selectedVersionLabel;
-    private JComboBox<String> versionFilterCombo;
-    private JComboBox<String> gameVersionFilterCombo;
-    private JComboBox<String> loaderFilterCombo;
+    private JLabel modAuthorLabel;
+
+    /** 推荐版本列表 */
+    private JList<ModVersion> recommendedList;
+    private DefaultListModel<ModVersion> recommendedModel;
+    private JLabel recommendedTitle;
+
+    /** 所有版本列表 */
     private JList<ModVersion> versionList;
     private DefaultListModel<ModVersion> versionListModel;
-    private JTextArea versionDetailArea;
+    private JLabel allVersionsTitle;
+
     private JButton downloadButton;
     private JProgressBar progressBar;
     private JLabel statusLabel;
+    private JLabel selectedLabel;
     private JCheckBox downloadDependenciesCheckbox;
 
-    // 服务
+    // ==================== 状态 ====================
+
+    /** 目标版本，由下载页按安装目录推算 */
+    private final String targetGameVersion;
+    private final String targetLoader;
+    private final String targetLabel;
+
+    /** 完全匹配目标版本的条目数量 */
+    private int recommendedCount;
+
     private ModrinthService modrinthService;
     private List<ModVersion> allVersions;
     private ModVersion selectedVersion;
     private boolean isDownloading = false;
 
-    // 回调
     private DownloadCallback callback;
 
     public interface DownloadCallback {
         void onDownloadStarted(String fileName);
+
         void onDownloadProgress(int percent);
+
         void onDownloadComplete(String filePath);
+
         void onDownloadFailed(String error);
     }
 
-    public ModDownloadDialog(Window owner, String modName, String modSlug, String iconUrl, String savePath) {
-        super(owner, "Mod下载 - " + modName, ModalityType.APPLICATION_MODAL);
+    public ModDownloadDialog(Window owner, String modName, String modSlug, String iconUrl,
+                             String savePath) {
+        this(owner, modName, modSlug, iconUrl, savePath, null, null, null, null);
+    }
+
+    /**
+     * @param targetGameVersion 目标游戏版本，例如 1.20.1；null 表示不筛选
+     * @param targetLoader      目标加载器，例如 forge；null 表示不限
+     * @param targetLabel       目标版本的显示文字
+     * @param author            Mod 作者
+     */
+    public ModDownloadDialog(Window owner, String modName, String modSlug, String iconUrl,
+                             String savePath, String targetGameVersion, String targetLoader,
+                             String targetLabel, String author) {
+        super(owner, "Mod 下载 - " + modName, ModalityType.APPLICATION_MODAL);
         this.modName = modName;
         this.modSlug = modSlug;
         this.iconUrl = iconUrl;
         this.savePath = savePath;
+        this.modAuthor = author == null ? "" : author.trim();
+        this.targetGameVersion = targetGameVersion == null ? "" : targetGameVersion.trim();
+        this.targetLoader = targetLoader == null ? "" : targetLoader.trim().toLowerCase(Locale.ROOT);
+        this.targetLabel = targetLabel == null ? "" : targetLabel.trim();
 
         modrinthService = new ModrinthService();
 
         initUI();
         loadVersions();
 
-        setSize(750, 650);
+        setSize(880, 720);
+        setMinimumSize(new Dimension(720, 560));
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
     }
@@ -78,297 +125,196 @@ public class ModDownloadDialog extends JDialog {
         this.callback = callback;
     }
 
+    // ==================== 界面搭建 ====================
+
     private void initUI() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(UiKit.BG);
 
-        // 头部信息区域
         root.add(createHeaderPanel(), BorderLayout.NORTH);
-
-        // 中间内容区域
-        root.add(createContentPanel(), BorderLayout.CENTER);
-
-        // 底部状态栏
-        root.add(createStatusPanel(), BorderLayout.SOUTH);
+        root.add(createListsPanel(), BorderLayout.CENTER);
+        root.add(createBottomPanel(), BorderLayout.SOUTH);
 
         setContentPane(root);
     }
 
-    /**
-     * 头部卡片：白色底 + 底部分隔线，和「安装游戏」对话框的头部保持同一套样式。
-     */
+    /** 顶部：图标 + 名称 + 作者 */
     private JPanel createHeaderPanel() {
-        JPanel header = new JPanel(new BorderLayout(15, 0));
+        JPanel header = new JPanel(new BorderLayout(16, 0));
         header.setBackground(UiKit.CARD_BG);
         header.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, UiKit.BORDER),
-                new EmptyBorder(15, 15, 15, 15)));
+                new EmptyBorder(16, 18, 16, 18)));
 
-        // Mod 图标
-        JPanel iconPanel = new JPanel(new BorderLayout());
-        iconPanel.setBackground(UiKit.CARD_BG);
+        // 图标
         modIconLabel = new JLabel();
-        modIconLabel.setPreferredSize(new Dimension(80, 80));
+        modIconLabel.setPreferredSize(new Dimension(64, 64));
         modIconLabel.setHorizontalAlignment(SwingConstants.CENTER);
         modIconLabel.setVerticalAlignment(SwingConstants.CENTER);
-        modIconLabel.setBorder(BorderFactory.createLineBorder(UiKit.BORDER_STRONG));
-        // 远程图标加载完成前先显示通用整合包图标，加载失败也保持这个占位。
-        modIconLabel.setIcon(UiKit.imageIcon("/pack.png", 56, 10));
-        modIconLabel.setText("");
-        iconPanel.add(modIconLabel, BorderLayout.CENTER);
+        modIconLabel.setBorder(new EmptyBorder(0, 0, 0, 0));
+        modIconLabel.setIcon(UiKit.imageIcon("/pack.png", 64, 10));
 
-        // Mod 信息
-        JPanel infoPanel = new JPanel();
-        infoPanel.setLayout(new BoxLayout(infoPanel, BoxLayout.Y_AXIS));
-        infoPanel.setBackground(UiKit.CARD_BG);
+        JPanel iconBox = new JPanel(new BorderLayout());
+        iconBox.setOpaque(false);
+        iconBox.setPreferredSize(new Dimension(64, 64));
+        iconBox.add(modIconLabel, BorderLayout.CENTER);
+
+        // 名称与作者
+        JPanel info = new JPanel();
+        info.setOpaque(false);
+        info.setLayout(new BoxLayout(info, BoxLayout.Y_AXIS));
 
         modNameLabel = new JLabel(modName);
-        modNameLabel.setFont(UiKit.HEADING_FONT);
+        modNameLabel.setFont(UiKit.font(Font.BOLD, 19));
         modNameLabel.setForeground(UiKit.TEXT);
+        modNameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        modSlugLabel = new JLabel("ID: " + modSlug);
-        modSlugLabel.setFont(UiKit.SMALL_FONT);
-        modSlugLabel.setForeground(UiKit.TEXT_SECONDARY);
+        modAuthorLabel = new JLabel(modAuthor.isEmpty() ? "作者：加载中…" : "作者：" + modAuthor);
+        modAuthorLabel.setFont(UiKit.SMALL_FONT);
+        modAuthorLabel.setForeground(UiKit.TEXT_SECONDARY);
+        modAuthorLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        savePathLabel = new JLabel("保存路径: " + savePath);
-        savePathLabel.setFont(UiKit.SMALL_FONT);
-        savePathLabel.setForeground(UiKit.TEXT_SECONDARY);
+        info.add(Box.createVerticalGlue());
+        info.add(modNameLabel);
+        info.add(Box.createVerticalStrut(5));
+        info.add(modAuthorLabel);
+        info.add(Box.createVerticalGlue());
 
-        infoPanel.add(modNameLabel);
-        infoPanel.add(Box.createVerticalStrut(5));
-        infoPanel.add(modSlugLabel);
-        infoPanel.add(Box.createVerticalStrut(5));
-        infoPanel.add(savePathLabel);
+        header.add(iconBox, BorderLayout.WEST);
+        header.add(info, BorderLayout.CENTER);
 
-        header.add(iconPanel, BorderLayout.WEST);
-        header.add(infoPanel, BorderLayout.CENTER);
-
-        // 加载图标
         loadIcon();
-
         return header;
     }
 
-    private JPanel createContentPanel() {
-        JPanel content = new JPanel(new BorderLayout(10, 10));
+    /** 中部：推荐列表 + 所有版本列表，按 1 : 2 分配高度 */
+    private JPanel createListsPanel() {
+        JPanel content = new JPanel(new GridBagLayout());
         content.setBackground(UiKit.BG);
-        content.setBorder(new EmptyBorder(10, 15, 10, 15));
+        content.setBorder(new EmptyBorder(12, 18, 8, 18));
 
-        // 基本信息区域
-        JPanel infoPanel = createInfoPanel();
+        // ---- 推荐版本 ----
+        recommendedModel = new DefaultListModel<>();
+        recommendedList = createVersionList(recommendedModel);
+        recommendedTitle = sectionTitle("推荐版本", 0);
 
-        // 版本列表区域
-        JPanel versionPanel = createVersionPanel();
+        JPanel recommendedPanel = new JPanel(new BorderLayout(0, 6));
+        recommendedPanel.setBackground(UiKit.BG);
+        recommendedPanel.add(recommendedTitle, BorderLayout.NORTH);
+        recommendedPanel.add(wrapScroll(recommendedList), BorderLayout.CENTER);
 
-        // 下载选项区域
-        JPanel downloadPanel = createDownloadPanel();
+        // ---- 所有版本 ----
+        versionListModel = new DefaultListModel<>();
+        versionList = createVersionList(versionListModel);
+        allVersionsTitle = sectionTitle("所有版本", 0);
 
-        // 组装
-        JPanel topPanel = new JPanel(new BorderLayout());
-        topPanel.setBackground(UiKit.BG);
-        topPanel.add(infoPanel, BorderLayout.NORTH);
-        topPanel.add(versionPanel, BorderLayout.CENTER);
+        JPanel allPanel = new JPanel(new BorderLayout(0, 6));
+        allPanel.setBackground(UiKit.BG);
+        allPanel.add(allVersionsTitle, BorderLayout.NORTH);
+        allPanel.add(wrapScroll(versionList), BorderLayout.CENTER);
 
-        content.add(topPanel, BorderLayout.CENTER);
-        content.add(downloadPanel, BorderLayout.SOUTH);
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.fill = GridBagConstraints.BOTH;
+        gbc.weightx = 1.0;
+
+        gbc.gridy = 0;
+        gbc.weighty = 1.0;
+        gbc.insets = new Insets(0, 0, 10, 0);
+        content.add(recommendedPanel, gbc);
+
+        gbc.gridy = 1;
+        gbc.weighty = 2.0;
+        gbc.insets = new Insets(0, 0, 0, 0);
+        content.add(allPanel, gbc);
 
         return content;
     }
 
-    private JPanel createInfoPanel() {
-        JPanel panel = UiKit.card();
-        panel.setLayout(new GridBagLayout());
-        panel.setBackground(UiKit.CARD_BG);
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(5, 5, 5, 5);
-        gbc.anchor = GridBagConstraints.WEST;
-
-        // 标题
-        JLabel titleLabel = new JLabel("Mod 信息");
-        titleLabel.setFont(UiKit.TITLE_FONT);
-        titleLabel.setForeground(UiKit.TEXT);
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.gridwidth = 2;
-        panel.add(titleLabel, gbc);
-
-        // Mod Slug
-        gbc.gridy = 1;
-        gbc.gridwidth = 1;
-        panel.add(labeledValue("Mod Slug:"), gbc);
-        gbc.gridx = 1;
-        panel.add(new JLabel(modSlug), gbc);
-
-        // 保存路径
-        gbc.gridx = 0;
-        gbc.gridy = 2;
-        panel.add(labeledValue("保存路径:"), gbc);
-        gbc.gridx = 1;
-        JLabel pathValue = new JLabel(savePath);
-        pathValue.setForeground(UiKit.TEXT_SECONDARY);
-        panel.add(pathValue, gbc);
-
-        // 当前版本
-        gbc.gridx = 0;
-        gbc.gridy = 3;
-        panel.add(labeledValue("当前版本:"), gbc);
-        gbc.gridx = 1;
-        selectedVersionLabel = new JLabel("未选择");
-        selectedVersionLabel.setForeground(UiKit.PRIMARY_DARK);
-        selectedVersionLabel.setFont(UiKit.SMALL_BOLD_FONT);
-        panel.add(selectedVersionLabel, gbc);
-
-        return panel;
+    /** 两种列表共用同一套配置：单选、行高固定、渲染器一致 */
+    private JList<ModVersion> createVersionList(DefaultListModel<ModVersion> model) {
+        JList<ModVersion> list = new JList<>(model);
+        list.setCellRenderer(new VersionListCellRenderer());
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setBackground(UiKit.CARD_BG);
+        list.setFixedCellHeight(30);
+        list.setSelectionBackground(UiKit.PRIMARY_PALE);
+        list.setSelectionForeground(UiKit.PRIMARY_DARK);
+        list.addListSelectionListener(e -> {
+            if (e.getValueIsAdjusting()) {
+                return;
+            }
+            ModVersion value = list.getSelectedValue();
+            if (value != null) {
+                // 两个列表互斥，选中一个就清掉另一个
+                if (list != recommendedList && recommendedList != null) {
+                    recommendedList.clearSelection();
+                }
+                if (list != versionList && versionList != null) {
+                    versionList.clearSelection();
+                }
+                onVersionSelected(value);
+            }
+        });
+        return list;
     }
 
-    /** 生成统一字号/颜色的说明标签。 */
-    private static JLabel labeledValue(String text) {
+    private JScrollPane wrapScroll(JList<ModVersion> list) {
+        JScrollPane scroll = new JScrollPane(list);
+        UiKit.styleScrollPane(scroll);
+        scroll.getViewport().setBackground(UiKit.CARD_BG);
+        scroll.setMinimumSize(new Dimension(0, 80));
+        return scroll;
+    }
+
+    /** 区块标题：标题 + 数量 + 说明 */
+    private JLabel sectionTitle(String title, int count) {
+        String text = count > 0 ? title + "（" + count + "）" : title;
         JLabel label = new JLabel(text);
-        label.setFont(UiKit.LABEL_FONT);
-        label.setForeground(UiKit.TEXT_SECONDARY);
+        label.setFont(UiKit.BOLD_FONT);
+        label.setForeground(UiKit.TEXT);
         return label;
     }
 
-    private JPanel createVersionPanel() {
-        JPanel panel = UiKit.card();
-        panel.setLayout(new BorderLayout(10, 10));
-        panel.setBackground(UiKit.CARD_BG);
+    /** 底部：选项 + 下载按钮 + 状态栏 */
+    private JPanel createBottomPanel() {
+        JPanel bottom = new JPanel(new BorderLayout());
+        bottom.setOpaque(false);
 
-        // 标题和筛选栏都要显示，标题放 NORTH、筛选栏紧随其下
-        // 不能都塞进 NORTH（后添加的会覆盖先添加的）。
-        JPanel titleWrap = new JPanel(new BorderLayout());
-        titleWrap.setBackground(UiKit.CARD_BG);
-        titleWrap.add(UiKit.sectionHeader("可用版本列表"), BorderLayout.NORTH);
+        // 操作行
+        JPanel actionRow = new JPanel(new BorderLayout(12, 0));
+        actionRow.setOpaque(false);
+        actionRow.setBorder(new EmptyBorder(4, 18, 10, 18));
 
-        // 筛选栏
-        JPanel filterPanel = createFilterPanel();
-        titleWrap.add(filterPanel, BorderLayout.CENTER);
-        panel.add(titleWrap, BorderLayout.NORTH);
+        selectedLabel = new JLabel("未选择版本");
+        selectedLabel.setFont(UiKit.SMALL_FONT);
+        selectedLabel.setForeground(UiKit.TEXT_SECONDARY);
 
-        // 版本列表
-        versionListModel = new DefaultListModel<>();
-        versionList = new JList<>(versionListModel);
-        versionList.setCellRenderer(new VersionListCellRenderer());
-        versionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        versionList.addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
-                onVersionSelected();
-            }
-        });
-        JScrollPane listScroll = new JScrollPane(versionList);
-        UiKit.styleScrollPane(listScroll);
-        listScroll.setPreferredSize(new Dimension(400, 200));
-        panel.add(listScroll, BorderLayout.CENTER);
-
-        // 版本详情区域
-        JPanel detailPanel = createVersionDetailPanel();
-        panel.add(detailPanel, BorderLayout.SOUTH);
-
-        return panel;
-    }
-
-    private JPanel createFilterPanel() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 10));
-        panel.setBackground(UiKit.CARD_BG);
-        panel.setBorder(new EmptyBorder(0, 0, 10, 0));
-
-        JLabel filterLabel = new JLabel("筛选:");
-        filterLabel.setFont(UiKit.LABEL_FONT);
-        panel.add(filterLabel);
-
-        versionFilterCombo = new JComboBox<>(new String[]{"所有版本", "按游戏版本", "按加载器"});
-        versionFilterCombo.setPreferredSize(new Dimension(120, 28));
-        versionFilterCombo.addActionListener(e -> onFilterChanged());
-        panel.add(versionFilterCombo);
-
-        gameVersionFilterCombo = new JComboBox<>();
-        gameVersionFilterCombo.setPreferredSize(new Dimension(120, 28));
-        gameVersionFilterCombo.setVisible(false);
-        gameVersionFilterCombo.addActionListener(e -> applyFilter());
-        panel.add(gameVersionFilterCombo);
-
-        loaderFilterCombo = new JComboBox<>(new String[]{"fabric", "forge", "quilt", "neoforge"});
-        loaderFilterCombo.setPreferredSize(new Dimension(100, 28));
-        loaderFilterCombo.setVisible(false);
-        loaderFilterCombo.addActionListener(e -> applyFilter());
-        panel.add(loaderFilterCombo);
-
-        // 下拉框统一走 UiKit 的扁平样式。
-        UiKit.styleComboBox(versionFilterCombo);
-        UiKit.styleComboBox(gameVersionFilterCombo);
-        UiKit.styleComboBox(loaderFilterCombo);
-
-        return panel;
-    }
-
-    private JPanel createVersionDetailPanel() {
-        JPanel panel = new JPanel(new BorderLayout(5, 5));
-        panel.setOpaque(false);
-        panel.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UiKit.BORDER),
-                "版本详情",
-                TitledBorder.LEFT,
-                TitledBorder.TOP,
-                UiKit.SMALL_BOLD_FONT,
-                UiKit.TEXT
-        ));
-
-        versionDetailArea = new JTextArea(4, 40);
-        versionDetailArea.setEditable(false);
-        versionDetailArea.setFont(UiKit.TINY_FONT);
-        versionDetailArea.setBackground(UiKit.SURFACE_SOFT);
-        versionDetailArea.setForeground(UiKit.TEXT);
-        versionDetailArea.setCaretColor(UiKit.PRIMARY_DARK);
-        versionDetailArea.setSelectionColor(UiKit.PRIMARY_SOFT);
-        versionDetailArea.setLineWrap(true);
-        versionDetailArea.setWrapStyleWord(true);
-
-        JScrollPane detailScroll = new JScrollPane(versionDetailArea);
-        UiKit.styleScrollPane(detailScroll);
-        detailScroll.setBorder(BorderFactory.createLineBorder(UiKit.BORDER));
-        detailScroll.getViewport().setBackground(UiKit.SURFACE_SOFT);
-        panel.add(detailScroll, BorderLayout.CENTER);
-
-        return panel;
-    }
-
-    private JPanel createDownloadPanel() {
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setOpaque(false);
-        panel.setBorder(new EmptyBorder(15, 15, 15, 15));
-
-        // 自动下载前置 Mod 选项
-        downloadDependenciesCheckbox = new JCheckBox("自动下载前置 Mod", true);
-        downloadDependenciesCheckbox.setFont(UiKit.LABEL_FONT);
-        downloadDependenciesCheckbox.setForeground(UiKit.TEXT);
+        downloadDependenciesCheckbox = new JCheckBox("同时下载前置 Mod", true);
+        downloadDependenciesCheckbox.setFont(UiKit.SMALL_FONT);
+        downloadDependenciesCheckbox.setForeground(UiKit.TEXT_SECONDARY);
         downloadDependenciesCheckbox.setOpaque(false);
+        downloadDependenciesCheckbox.setFocusPainted(false);
 
-        // 下载按钮：走 UiKit 的按钮助手，字体/圆角/悬停与其他页面一致。
-        downloadButton = UiKit.button("下载选中的版本", UiKit.SUCCESS, Color.WHITE);
-        downloadButton.setPreferredSize(new Dimension(200, 40));
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        left.setOpaque(false);
+        left.add(selectedLabel);
+        left.add(downloadDependenciesCheckbox);
+
+        downloadButton = UiKit.button("下载选中版本", UiKit.PRIMARY, Color.WHITE);
+        downloadButton.setPreferredSize(new Dimension(150, 34));
         downloadButton.setEnabled(false);
         downloadButton.addActionListener(e -> downloadMod());
 
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
-        buttonPanel.setOpaque(false);
-        buttonPanel.add(downloadButton);
+        actionRow.add(left, BorderLayout.CENTER);
+        actionRow.add(downloadButton, BorderLayout.EAST);
 
-        panel.add(downloadDependenciesCheckbox);
-        panel.add(Box.createVerticalStrut(10));
-        panel.add(buttonPanel);
-
-        return panel;
-    }
-
-    private JPanel createStatusPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(UiKit.SURFACE_SOFT);
-        panel.setBorder(BorderFactory.createCompoundBorder(
+        // 状态栏
+        JPanel status = new JPanel(new BorderLayout());
+        status.setBackground(UiKit.SURFACE_SOFT);
+        status.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, UiKit.BORDER),
-                new EmptyBorder(8, 15, 8, 15)
-        ));
+                new EmptyBorder(7, 18, 7, 18)));
 
         statusLabel = new JLabel("准备就绪");
         statusLabel.setFont(UiKit.SMALL_FONT);
@@ -376,44 +322,38 @@ public class ModDownloadDialog extends JDialog {
 
         progressBar = new JProgressBar(0, 100);
         progressBar.setStringPainted(true);
-        progressBar.setPreferredSize(new Dimension(150, 20));
+        progressBar.setPreferredSize(new Dimension(180, 18));
         progressBar.setVisible(false);
+        progressBar.setUI(new UiKit.FlatProgressBarUI());
 
-        panel.add(statusLabel, BorderLayout.WEST);
-        panel.add(progressBar, BorderLayout.EAST);
+        status.add(statusLabel, BorderLayout.WEST);
+        status.add(progressBar, BorderLayout.EAST);
 
-        return panel;
+        bottom.add(actionRow, BorderLayout.CENTER);
+        bottom.add(status, BorderLayout.SOUTH);
+        return bottom;
     }
 
+    // ==================== 数据加载 ====================
+
     private void loadIcon() {
-        // 走 UiKit 的缓存加载，同一个 Mod 不会重复下载图片
-        modIconLabel.setIcon(UiKit.cachedRemoteIcon(iconUrl, 56, 10, "/pack.png", modIconLabel));
+        modIconLabel.setIcon(UiKit.cachedRemoteIcon(iconUrl, 64, 10, "/pack.png", modIconLabel));
         modIconLabel.setText("");
     }
 
     private void loadVersions() {
-        statusLabel.setText("正在加载版本列表...");
+        statusLabel.setText("正在加载版本列表…");
         downloadButton.setEnabled(false);
 
         modrinthService.getModVersionsAsync(modSlug)
-                .thenAccept(versions -> {
-                    SwingUtilities.invokeLater(() -> {
-                        allVersions = versions;
-                        versionListModel.clear();
-                        for (ModVersion v : versions) {
-                            versionListModel.addElement(v);
-                        }
-
-                        // 初始化筛选器
-                        initFilters();
-
-                        statusLabel.setText("找到 " + versions.size() + " 个版本");
-                        if (!versions.isEmpty()) {
-                            versionList.setSelectedIndex(0);
-                            downloadButton.setEnabled(true);
-                        }
-                    });
-                })
+                .thenAccept(versions -> SwingUtilities.invokeLater(() -> {
+                    allVersions = versions == null ? new ArrayList<>() : versions;
+                    applyFilter();
+                    if (!allVersions.isEmpty()) {
+                        versionList.setSelectedIndex(0);
+                        downloadButton.setEnabled(true);
+                    }
+                }))
                 .exceptionally(ex -> {
                     SwingUtilities.invokeLater(() -> {
                         statusLabel.setText("加载版本列表失败");
@@ -425,331 +365,290 @@ public class ModDownloadDialog extends JDialog {
                 });
     }
 
-    private void initFilters() {
-        if (allVersions == null) return;
-
-        // 获取所有唯一的游戏版本
-        List<String> gameVersions = allVersions.stream()
-                .flatMap(v -> v.gameVersions.stream())
-                .distinct()
-                .sorted((a, b) -> b.compareTo(a))
-                .collect(Collectors.toList());
-
-        gameVersionFilterCombo.removeAllItems();
-        for (String v : gameVersions) {
-            gameVersionFilterCombo.addItem(v);
-        }
-    }
-
-    private void onFilterChanged() {
-        int selected = versionFilterCombo.getSelectedIndex();
-
-        gameVersionFilterCombo.setVisible(selected == 1);
-        loaderFilterCombo.setVisible(selected == 2);
-
-        if (selected == 0) {
-            applyFilter();
-        }
-    }
-
+    /**
+     * 重新填充两个列表。
+     *
+     * <p>「所有版本」按接口原顺序列出（发布时间降序），
+     * 「推荐版本」只放与目标版本完全匹配的那些。</p>
+     */
     private void applyFilter() {
-        if (allVersions == null) return;
-
-        int filterType = versionFilterCombo.getSelectedIndex();
-        List<ModVersion> filtered = new java.util.ArrayList<>(allVersions);
-
-        if (filterType == 1) {
-            String selectedGameVersion = (String) gameVersionFilterCombo.getSelectedItem();
-            if (selectedGameVersion != null) {
-                filtered = filtered.stream()
-                        .filter(v -> v.gameVersions.contains(selectedGameVersion))
-                        .collect(Collectors.toList());
-            }
-        } else if (filterType == 2) {
-            String selectedLoader = (String) loaderFilterCombo.getSelectedItem();
-            if (selectedLoader != null) {
-                filtered = filtered.stream()
-                        .filter(v -> v.loaders.contains(selectedLoader))
-                        .collect(Collectors.toList());
-            }
+        if (allVersions == null) {
+            return;
         }
 
+        recommendedModel.clear();
         versionListModel.clear();
-        for (ModVersion v : filtered) {
-            versionListModel.addElement(v);
+        recommendedCount = 0;
+
+        for (ModVersion version : allVersions) {
+            versionListModel.addElement(version);
+            if (matchLevel(version) >= 2) {
+                recommendedModel.addElement(version);
+                recommendedCount++;
+            }
         }
 
-        if (!filtered.isEmpty()) {
-            versionList.setSelectedIndex(0);
-            statusLabel.setText("找到 " + filtered.size() + " 个版本");
-        } else {
-            statusLabel.setText("没有符合条件的版本");
-            downloadButton.setEnabled(false);
-        }
+        allVersionsTitle.setText(countedTitle("所有版本", allVersions.size()));
+        recommendedTitle.setText(targetGameVersion.isEmpty()
+                ? "推荐版本（未指定安装位置，无法推荐）"
+                : countedTitle("推荐版本 · " + targetScopeText(), recommendedCount));
+
+        statusLabel.setText(statusText());
+        downloadButton.setEnabled(!allVersions.isEmpty());
     }
 
-    private void onVersionSelected() {
-        selectedVersion = versionList.getSelectedValue();
-        if (selectedVersion == null) return;
+    /** 生成「标题（n）」 */
+    private static String countedTitle(String title, int count) {
+        return title + "（" + count + "）";
+    }
 
-        // 更新选择的版本显示
-        selectedVersionLabel.setText(selectedVersion.name + " (" + selectedVersion.versionNumber + ")");
-
-        // 更新版本详情
-        String detail = String.format("""
-            版本号: %s
-            名称: %s
-            发布日期: %s
-            支持的 Minecraft 版本: %s
-            支持的加载器: %s
-            前置依赖:
-            """,
-                selectedVersion.versionNumber,
-                selectedVersion.name,
-                selectedVersion.datePublished != null ? selectedVersion.datePublished.substring(0, 10) : "未知",
-                selectedVersion.gameVersions.isEmpty() ? "未知"
-                        : String.join(", ", selectedVersion.gameVersions),
-                selectedVersion.loaders.isEmpty() ? "通用"
-                        : String.join(" / ", selectedVersion.loaders.stream()
-                        .map(ModDownloadDialog::loaderLabel).toList())
-        );
-
-        // 把依赖也列出来，方便判断前置是否齐全
-        if (selectedVersion.dependencies == null || selectedVersion.dependencies.isEmpty()) {
-            detail += "  无\n";
-        } else {
-            for (Dependency dependency : selectedVersion.dependencies) {
-                detail += "  • " + dependencyLabel(dependency) + "\n";
-            }
+    /** 推荐依据的简短说明 */
+    private String targetScopeText() {
+        if (targetGameVersion.isEmpty()) {
+            return "";
         }
-        detail += "文件列表:\n";
+        String loader = targetLoader.isEmpty() ? "" : " · " + loaderLabel(targetLoader);
+        return targetGameVersion + loader;
+    }
 
-        for (ModFile file : selectedVersion.files) {
-            detail += String.format("  • %s (%.2f MB)%s\n",
-                    file.filename,
-                    file.size / 1024.0 / 1024.0,
-                    file.primary ? " [主要]" : "");
+    /**
+     * 匹配等级：2 = 游戏版本与加载器都对上，1 = 只对上游戏版本，0 = 不匹配。
+     *
+     * <p>没有目标版本时一律视为 1，此时「推荐版本」为空。</p>
+     */
+    private int matchLevel(ModVersion version) {
+        if (targetGameVersion.isEmpty()) {
+            return 1;
+        }
+        boolean gameOk = version.gameVersions != null
+                && version.gameVersions.contains(targetGameVersion);
+        boolean loaderOk = targetLoader.isEmpty()
+                || (version.loaders != null && version.loaders.contains(targetLoader));
+
+        if (gameOk && loaderOk) {
+            return 2;
+        }
+        return gameOk ? 1 : 0;
+    }
+
+    private String statusText() {
+        int total = versionListModel.getSize();
+        if (targetGameVersion.isEmpty()) {
+            return "共 " + total + " 个版本";
+        }
+        if (recommendedCount > 0) {
+            return "共 " + total + " 个版本，其中 " + recommendedCount
+                    + " 个适配 " + targetScopeText();
+        }
+        return "共 " + total + " 个版本；没有适配 " + targetScopeText() + " 的版本";
+    }
+
+    // ==================== 选中与下载 ====================
+
+    private void onVersionSelected(ModVersion version) {
+        selectedVersion = version;
+        if (version == null) {
+            return;
         }
 
-        versionDetailArea.setText(detail);
-        versionDetailArea.setCaretPosition(0);
+        String loaders = version.loaders == null || version.loaders.isEmpty()
+                ? "通用"
+                : version.loaders.stream().map(ModDownloadDialog::loaderLabel)
+                .collect(Collectors.joining(" / "));
+        String games = version.gameVersions == null || version.gameVersions.isEmpty()
+                ? "未知"
+                : String.join(", ", version.gameVersions);
+
+        selectedLabel.setText("已选：" + version.versionNumber
+                + "　" + loaders + " · " + games);
 
         downloadButton.setEnabled(true);
+        downloadButton.setText("下载 " + version.versionNumber);
     }
 
     private void downloadMod() {
         if (selectedVersion == null) {
-            JOptionPane.showMessageDialog(this, "请先选择一个版本", "提示", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(this, "请先在列表中选择一个版本",
+                    "提示", JOptionPane.WARNING_MESSAGE);
             return;
         }
-
-        if (selectedVersion.files.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "该版本没有可下载的文件", "错误", JOptionPane.ERROR_MESSAGE);
+        if (selectedVersion.files == null || selectedVersion.files.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "该版本没有可下载的文件",
+                    "错误", JOptionPane.ERROR_MESSAGE);
             return;
         }
-
-        isDownloading = true;
-        downloadButton.setEnabled(false);
-        progressBar.setVisible(true);
-        progressBar.setValue(0);
 
         ModFile primaryFile = selectedVersion.files.stream()
                 .filter(f -> f.primary)
                 .findFirst()
                 .orElse(selectedVersion.files.get(0));
 
-        // 确认下载
-        String gameVersions = String.join(", ", selectedVersion.gameVersions);
-        String loaders = String.join(", ", selectedVersion.loaders);
-
         Path targetPath = Paths.get(savePath, primaryFile.filename);
         boolean alreadyInstalled = java.nio.file.Files.isRegularFile(targetPath);
         if (!alreadyInstalled) {
-            // 同名文件没有，但同项目别的版本已经有了，也提示一下
-            alreadyInstalled = ModrinthService.looksInstalled(Paths.get(savePath), modSlug, modName);
+            alreadyInstalled = ModrinthService.looksInstalled(
+                    Paths.get(savePath), modSlug, modName);
         }
 
         String warning = alreadyInstalled
-                ? "\n\n注意：目录中已有该模组，继续下载会替换现有文件。\n如只是想换版本，建议先在 mods 目录里删掉旧文件。"
+                ? "\n\n注意：目录中已有该模组，继续下载会替换现有文件。"
                 : "";
 
         int confirm = JOptionPane.showConfirmDialog(this,
-                String.format("即将下载:\n\n版本: %s (%s)\n文件: %s\n大小: %.2f MB\n\n支持的 Minecraft: %s\n支持的加载器: %s%s\n\n是否继续？",
-                        selectedVersion.name,
+                String.format("即将下载：\n\n版本：%s\n文件：%s\n大小：%.2f MB\n\n"
+                                + "支持的游戏版本：%s\n支持的加载器：%s%s\n\n是否继续？",
                         selectedVersion.versionNumber,
                         primaryFile.filename,
                         primaryFile.size / 1024.0 / 1024.0,
-                        gameVersions,
-                        loaders,
+                        String.join(", ", selectedVersion.gameVersions),
+                        String.join(", ", selectedVersion.loaders),
                         warning),
-                "确认下载",
-                JOptionPane.YES_NO_OPTION,
-                JOptionPane.QUESTION_MESSAGE);
+                "确认下载", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
 
         if (confirm != JOptionPane.YES_OPTION) {
-            resetDownloadState();
             return;
         }
 
         if (alreadyInstalled) {
-            addLog("注意：目录中已存在 " + modName + "，本次下载会替换原有文件");
+            addLog("目录中已存在 " + modName + "，本次会替换原有文件");
         }
 
-        statusLabel.setText("正在下载: " + primaryFile.filename);
+        isDownloading = true;
+        downloadButton.setEnabled(false);
+        progressBar.setVisible(true);
+        progressBar.setValue(0);
+        statusLabel.setText("正在下载：" + primaryFile.filename);
         if (callback != null) {
             callback.onDownloadStarted(primaryFile.filename);
         }
 
-        // 创建保存目录
-        File saveDir = new File(savePath);
-        if (!saveDir.exists()) {
-            saveDir.mkdirs();
-        }
+        new File(savePath).mkdirs();
 
-        // 下载主 Mod
-        modrinthService.downloadModAsync(primaryFile.url, targetPath, progress -> {
-            SwingUtilities.invokeLater(() -> {
-                int percent = (int) progress.percentage;
-                progressBar.setValue(percent);
-                statusLabel.setText(String.format("下载中: %.1f%% - %s", progress.percentage, progress.status));
-                if (callback != null) {
-                    callback.onDownloadProgress(percent);
-                }
-            });
-        }).thenAccept(path -> {
-            // 下载完成
-            SwingUtilities.invokeLater(() -> {
-                statusLabel.setText("下载完成！");
-                progressBar.setValue(100);
+        modrinthService.downloadModAsync(primaryFile.url, targetPath, progress ->
+                SwingUtilities.invokeLater(() -> {
+                    int percent = (int) progress.percentage;
+                    progressBar.setValue(percent);
+                    statusLabel.setText(String.format("下载中：%.1f%%", progress.percentage));
+                    if (callback != null) {
+                        callback.onDownloadProgress(percent);
+                    }
+                })
+        ).thenAccept(path -> SwingUtilities.invokeLater(() -> {
+            progressBar.setValue(100);
+            statusLabel.setText("下载完成");
+            if (callback != null) {
+                callback.onDownloadComplete(path.toString());
+            }
+            addLog("下载完成：" + primaryFile.filename);
 
-                if (callback != null) {
-                    callback.onDownloadComplete(path.toString());
-                }
-
-                addLog("[完成] 下载完成: " + primaryFile.filename);
-
-                // 自动下载前置 Mod
-                if (downloadDependenciesCheckbox.isSelected() && selectedVersion.dependencies != null) {
-                    downloadDependencies(selectedVersion.dependencies,
-                            selectedVersion.gameVersions.isEmpty() ? "1.20.4" : selectedVersion.gameVersions.get(0),
-                            selectedVersion.loaders.isEmpty() ? "fabric" : selectedVersion.loaders.get(0));
-                } else {
-                    showDownloadCompleteDialog(primaryFile.filename);
-                }
-            });
-        }).exceptionally(ex -> {
+            if (downloadDependenciesCheckbox.isSelected()
+                    && selectedVersion.dependencies != null) {
+                downloadDependencies(selectedVersion.dependencies,
+                        selectedVersion.gameVersions.isEmpty()
+                                ? "1.20.1" : selectedVersion.gameVersions.get(0),
+                        selectedVersion.loaders.isEmpty()
+                                ? "fabric" : selectedVersion.loaders.get(0));
+            } else {
+                showDownloadCompleteDialog();
+            }
+        })).exceptionally(ex -> {
             SwingUtilities.invokeLater(() -> {
                 statusLabel.setText("下载失败");
                 progressBar.setVisible(false);
                 if (callback != null) {
                     callback.onDownloadFailed(ex.getMessage());
                 }
-                addLog("[失败] 下载失败: " + ex.getMessage());
+                addLog("下载失败：" + ex.getMessage());
                 JOptionPane.showMessageDialog(this,
-                        "下载失败: " + ex.getMessage(),
-                        "错误", JOptionPane.ERROR_MESSAGE);
+                        "下载失败：" + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
                 resetDownloadState();
             });
             return null;
         });
     }
 
-    private void downloadDependencies(List<Dependency> dependencies, String gameVersion, String loader) {
-        List<Dependency> requiredDeps = dependencies.stream()
+    private void downloadDependencies(List<Dependency> dependencies,
+                                      String gameVersion, String loader) {
+        List<Dependency> required = dependencies.stream()
                 .filter(d -> "required".equals(d.dependencyType) && d.projectId != null)
                 .collect(Collectors.toList());
 
-        if (requiredDeps.isEmpty()) {
-            showDownloadCompleteDialog(null);
+        if (required.isEmpty()) {
+            showDownloadCompleteDialog();
             return;
         }
 
-        addLog("检测到 " + requiredDeps.size() + " 个前置 Mod，开始下载...");
-
-        // 逐个下载前置 Mod
+        addLog("检测到 " + required.size() + " 个前置 Mod，开始下载…");
         CompletableFuture<Void> future = CompletableFuture.completedFuture(null);
-        for (Dependency dep : requiredDeps) {
-            future = future.thenCompose(v -> downloadSingleDependency(dep.projectId, gameVersion, loader));
+        for (Dependency dep : required) {
+            future = future.thenCompose(v ->
+                    downloadSingleDependency(dep.projectId, gameVersion, loader));
         }
 
-        future.thenRun(() -> {
+        future.thenRun(() -> SwingUtilities.invokeLater(() -> {
+            addLog("前置 Mod 处理完成");
+            showDownloadCompleteDialog();
+        })).exceptionally(ex -> {
             SwingUtilities.invokeLater(() -> {
-                addLog("所有前置 Mod 下载完成！");
-                showDownloadCompleteDialog(null);
-            });
-        }).exceptionally(ex -> {
-            SwingUtilities.invokeLater(() -> {
-                addLog("前置 Mod 下载失败: " + ex.getMessage());
-                showDownloadCompleteDialog(null);
+                addLog("前置 Mod 下载失败：" + ex.getMessage());
+                showDownloadCompleteDialog();
             });
             return null;
         });
     }
 
-    private CompletableFuture<Void> downloadSingleDependency(String projectId, String gameVersion, String loader) {
-        // 前置已经装过就不再下一次，避免同一项目装两份或覆盖用户手动放的版本
+    private CompletableFuture<Void> downloadSingleDependency(String projectId,
+                                                             String gameVersion, String loader) {
         Path modsDir = Paths.get(savePath);
         if (ModrinthService.looksInstalled(modsDir, projectId, null)) {
-            addLog("前置 Mod 已存在，跳过: " + projectId);
+            addLog("前置已存在，跳过：" + projectId);
             return CompletableFuture.completedFuture(null);
         }
-
-        addLog("正在下载前置 Mod: " + projectId);
 
         return modrinthService.getLatestCompatibleVersionAsync(projectId, gameVersion, loader)
                 .thenCompose(version -> {
                     if (version == null || version.files.isEmpty()) {
-                        addLog("未找到前置 Mod 的兼容版本: " + projectId);
+                        addLog("未找到前置的兼容版本：" + projectId);
                         return CompletableFuture.completedFuture(null);
                     }
-
                     ModFile file = version.files.stream()
                             .filter(f -> f.primary)
                             .findFirst()
                             .orElse(version.files.get(0));
 
-                    Path targetPath = Paths.get(savePath, file.filename);
-                    if (java.nio.file.Files.isRegularFile(targetPath)) {
-                        addLog("  已存在，跳过: " + file.filename);
+                    Path target = Paths.get(savePath, file.filename);
+                    if (java.nio.file.Files.isRegularFile(target)) {
+                        addLog("前置已存在，跳过：" + file.filename);
                         return CompletableFuture.completedFuture(null);
                     }
-
-                    addLog("  下载: " + file.filename);
-
-                    return modrinthService.downloadModAsync(file.url, targetPath, null)
-                            .thenAccept(path -> {
-                                addLog("  [完成] 前置 Mod 下载完成: " + file.filename);
-                            });
+                    addLog("下载前置：" + file.filename);
+                    return modrinthService.downloadModAsync(file.url, target, null)
+                            .thenAccept(path -> addLog("前置完成：" + file.filename));
                 })
                 .exceptionally(ex -> {
-                    addLog("  [失败] 前置 Mod 下载失败: " + ex.getMessage());
+                    addLog("前置下载失败：" + ex.getMessage());
                     return null;
                 });
     }
 
-    private void showDownloadCompleteDialog(String fileName) {
+    private void showDownloadCompleteDialog() {
         progressBar.setVisible(false);
-
         int option = JOptionPane.showConfirmDialog(this,
-                "下载完成！\n\n是否打开所在文件夹？",
-                "下载完成",
-                JOptionPane.YES_NO_OPTION,
-                JOptionPane.INFORMATION_MESSAGE);
-
+                "下载完成，是否打开所在文件夹？",
+                "下载完成", JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
         if (option == JOptionPane.YES_OPTION) {
             try {
                 Desktop.getDesktop().open(new File(savePath));
-            } catch (Exception ex) {
-                ex.printStackTrace();
+            } catch (Exception ignored) {
+                // 打不开就算了，不影响下载结果
             }
         }
-
         resetDownloadState();
     }
 
     private void resetDownloadState() {
         isDownloading = false;
-        downloadButton.setEnabled(true);
+        downloadButton.setEnabled(selectedVersion != null);
         progressBar.setVisible(false);
         progressBar.setValue(0);
         statusLabel.setText("准备就绪");
@@ -762,40 +661,82 @@ public class ModDownloadDialog extends JDialog {
         }
     }
 
-    // 版本列表渲染器：版本号 + 支持的游戏版本与加载器
-    private static class VersionListCellRenderer extends DefaultListCellRenderer {
+    // ==================== 列表渲染 ====================
+
+    /**
+     * 版本行渲染器。
+     *
+     * <p>格式与需求一致：类型图标 + 版本号（左），加载器-游戏版本（右）。
+     * 图标按 Modrinth 的 version_type 取：release 用 Release.png，
+     * beta 用 Beta.png，alpha 用 Alpha.png。</p>
+     */
+    private class VersionListCellRenderer extends JPanel
+            implements ListCellRenderer<ModVersion> {
+
+        private final JLabel iconLabel = new JLabel();
+        private final JLabel versionLabel = new JLabel();
+        private final JLabel metaLabel = new JLabel();
+
+        private VersionListCellRenderer() {
+            super(new BorderLayout(8, 0));
+            setOpaque(true);
+            setBorder(new EmptyBorder(4, 10, 4, 12));
+
+            iconLabel.setPreferredSize(new Dimension(20, 22));
+            iconLabel.setHorizontalAlignment(SwingConstants.CENTER);
+
+            versionLabel.setFont(UiKit.LABEL_FONT);
+            metaLabel.setFont(UiKit.SMALL_FONT);
+
+            JPanel left = new JPanel(new BorderLayout(8, 0));
+            left.setOpaque(false);
+            left.add(iconLabel, BorderLayout.WEST);
+            left.add(versionLabel, BorderLayout.CENTER);
+
+            add(left, BorderLayout.CENTER);
+            add(metaLabel, BorderLayout.EAST);
+        }
+
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value,
-                                                      int index, boolean isSelected, boolean cellHasFocus) {
-            super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-            if (value instanceof ModVersion) {
-                ModVersion v = (ModVersion) value;
-                // 游戏版本全部列出，中间用逗号分隔
-                String gameVersions = v.gameVersions == null || v.gameVersions.isEmpty()
-                        ? "未知游戏版本" : String.join(", ", v.gameVersions);
-                String loaders = v.loaders == null || v.loaders.isEmpty()
-                        ? "通用" : String.join(" / ", v.loaders.stream()
-                        .map(ModDownloadDialog::loaderLabel)
-                        .toList());
-                setText(String.format(
-                        "<html><b>%s</b>&nbsp;&nbsp;<font color='#0f766e'>%s | %s</font>"
-                                + "<br><font size='2' color='#737373'>%s</font></html>",
-                        v.versionNumber, summarizeGameVersions(v.gameVersions), loaders,
-                        gameVersions));
+        public Component getListCellRendererComponent(JList<? extends ModVersion> list,
+                                                      ModVersion value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
+            setBackground(isSelected ? UiKit.PRIMARY_PALE : UiKit.CARD_BG);
+            versionLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT);
+            metaLabel.setForeground(isSelected ? UiKit.PRIMARY_DARK : UiKit.TEXT_SECONDARY);
+
+            if (value == null) {
+                iconLabel.setIcon(null);
+                versionLabel.setText("");
+                metaLabel.setText("");
+                return this;
             }
+
+            iconLabel.setIcon(UiKit.versionIcon(badgeOf(value.versionType), 16));
+            versionLabel.setText(value.versionNumber);
+
+            String loaders = value.loaders == null || value.loaders.isEmpty()
+                    ? "通用"
+                    : value.loaders.stream().map(ModDownloadDialog::loaderLabel)
+                    .collect(Collectors.joining(" / "));
+            String games = value.gameVersions == null || value.gameVersions.isEmpty()
+                    ? "未知"
+                    : String.join(", ", value.gameVersions);
+            metaLabel.setText(loaders + "-" + games);
             return this;
         }
     }
 
-    /** 版本很多时只显示首尾，例如「1.19.2 - 1.21.1」 */
-    private static String summarizeGameVersions(List<String> versions) {
-        if (versions == null || versions.isEmpty()) {
-            return "未知";
+    /** Modrinth 的发版类型转成图标类型 */
+    private static UiKit.VersionBadge badgeOf(String versionType) {
+        if (versionType == null) {
+            return UiKit.VersionBadge.RELEASE;
         }
-        if (versions.size() == 1) {
-            return versions.get(0);
-        }
-        return versions.get(versions.size() - 1) + " - " + versions.get(0);
+        return switch (versionType.toLowerCase(Locale.ROOT)) {
+            case "beta" -> UiKit.VersionBadge.OLD_BETA;
+            case "alpha" -> UiKit.VersionBadge.OLD_ALPHA;
+            default -> UiKit.VersionBadge.RELEASE;
+        };
     }
 
     /** 加载器的显示名 */
@@ -803,7 +744,7 @@ public class ModDownloadDialog extends JDialog {
         if (loader == null) {
             return "通用";
         }
-        return switch (loader.toLowerCase(java.util.Locale.ROOT)) {
+        return switch (loader.toLowerCase(Locale.ROOT)) {
             case "fabric" -> "Fabric";
             case "forge" -> "Forge";
             case "neoforge" -> "NeoForge";
@@ -813,20 +754,5 @@ public class ModDownloadDialog extends JDialog {
             case "datapack" -> "数据包";
             default -> loader;
         };
-    }
-
-    /** 依赖的显示文字：类型 + 项目 ID */
-    private static String dependencyLabel(Dependency dependency) {
-        String type = switch (dependency.dependencyType == null ? ""
-                : dependency.dependencyType.toLowerCase(java.util.Locale.ROOT)) {
-            case "required" -> "必需";
-            case "optional" -> "可选";
-            case "incompatible" -> "不兼容";
-            case "embedded" -> "已内置";
-            default -> "依赖";
-        };
-        String target = dependency.projectId != null && !dependency.projectId.isBlank()
-                ? dependency.projectId : dependency.versionId;
-        return type + "：" + (target == null || target.isBlank() ? "未知项目" : target);
     }
 }

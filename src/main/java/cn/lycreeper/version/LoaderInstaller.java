@@ -20,10 +20,12 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,6 +37,12 @@ import java.util.regex.Pattern;
 public final class LoaderInstaller {
 
     private static final String FABRIC_META = "https://meta.fabricmc.net/v2";
+    /**
+     * Quilt 的元数据接口。
+     *
+     * <p>不是 maven 仓库地址：游戏版本、加载器版本、profile 都由
+     * {@code meta.quiltmc.org/v3} 提供。</p>
+     */
     private static final String QUILT_META = "https://meta.quiltmc.org/v3";
 
     private static final String FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge/";
@@ -42,10 +50,17 @@ public final class LoaderInstaller {
     private static final String FORGE_PROMOTIONS =
             "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 
+    private static final String OLD_NEOFORGE_MAVEN = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge";
     private static final String NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge/";
     private static final String NEOFORGE_METADATA = NEOFORGE_MAVEN + "maven-metadata.xml";
     private static final String NEOFORGE_LEGACY_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/forge/";
     private static final String NEOFORGE_LEGACY_METADATA = NEOFORGE_LEGACY_MAVEN + "maven-metadata.xml";
+    // 在 NEOFORGE_METADATA 等常量附近添加
+    private static final String NEOFORGE_MIRROR_MAVEN = "https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/";
+    private static final String NEOFORGE_MIRROR_METADATA = NEOFORGE_MIRROR_MAVEN + "maven-metadata.xml";
+
+    private static final String NEOFORGE_LEGACY_MIRROR_MAVEN = "https://neoforged.forgecdn.net/releases/net/neoforged/forge/";
+    private static final String NEOFORGE_LEGACY_MIRROR_METADATA = NEOFORGE_LEGACY_MIRROR_MAVEN + "maven-metadata.xml";
 
     private static final Pattern XML_VERSION = Pattern.compile("<version>([^<]+)</version>");
 
@@ -154,38 +169,86 @@ public final class LoaderInstaller {
 
     // ---------- Quilt ----------
 
+    /**
+     * Quilt 支持的游戏版本。
+     *
+     * <p>接口返回 {@code [{version, stable}]}，稳定版排在前面，
+     * 这样界面默认选中的就是正式版而不是某个快照。</p>
+     */
     private List<String> quiltGameVersions() throws IOException {
         JsonArray array = parseArray(Http.getString(QUILT_META + "/versions/game"));
-        List<String> versions = new ArrayList<>();
-        for (JsonElement element : array) {
-            if (element.isJsonObject()) {
-                JsonObject object = element.getAsJsonObject();
-                if (object.has("version")) {
-                    versions.add(object.get("version").getAsString());
-                } else if (object.has("game_version")) {
-                    versions.add(object.get("game_version").getAsString());
-                }
-            }
-        }
-        return versions;
-    }
-
-    private List<LoaderVersion> quiltLoaderVersions(String mcVersion) throws IOException {
-        JsonArray array = parseArray(Http.getString(QUILT_META + "/versions/loader/" + mcVersion));
-        List<LoaderVersion> versions = new ArrayList<>();
+        List<String> stable = new ArrayList<>();
+        List<String> other = new ArrayList<>();
         for (JsonElement element : array) {
             if (!element.isJsonObject()) {
                 continue;
             }
             JsonObject object = element.getAsJsonObject();
-            String version = object.has("version") ? object.get("version").getAsString() : null;
-            if (version == null) {
+            String version = object.has("version") && !object.get("version").isJsonNull()
+                    ? object.get("version").getAsString()
+                    : (object.has("game_version") && !object.get("game_version").isJsonNull()
+                    ? object.get("game_version").getAsString() : null);
+            if (version == null || version.isBlank()) {
                 continue;
             }
-            versions.add(new LoaderVersion(version, isStableLoaderVersion(version), false));
+            boolean isStable = object.has("stable") && !object.get("stable").isJsonNull()
+                    && object.get("stable").getAsBoolean();
+            (isStable ? stable : other).add(version);
         }
+        List<String> result = new ArrayList<>(stable);
+        result.addAll(other);
+        return result;
+    }
+
+    /**
+     * Quilt 某个游戏版本可用的加载器版本。
+     *
+     * <p>接口 {@code /versions/loader/<mc>} 的每个元素是
+     * {@code {hashed, intermediary, launcherMeta, loader}}，
+     * 版本号在嵌套的 {@code loader.version} 里，不在顶层。
+     * 若某个元素没有 loader 包装（老接口），兜底读顶层的 version。</p>
+     */
+    private List<LoaderVersion> quiltLoaderVersions(String mcVersion) throws IOException {
+        JsonArray array = parseArray(Http.getString(QUILT_META + "/versions/loader/" + mcVersion));
+        List<LoaderVersion> stable = new ArrayList<>();
+        List<LoaderVersion> other = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+
+        for (JsonElement element : array) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject object = element.getAsJsonObject();
+
+            String version = null;
+            if (object.has("loader") && object.get("loader").isJsonObject()) {
+                JsonObject loader = object.getAsJsonObject("loader");
+                if (loader.has("version") && !loader.get("version").isJsonNull()) {
+                    version = loader.get("version").getAsString();
+                }
+            }
+            if (version == null && object.has("version") && !object.get("version").isJsonNull()) {
+                version = object.get("version").getAsString();
+            }
+            if (version == null || version.isBlank() || !seen.add(version)) {
+                continue;
+            }
+
+            LoaderVersion entry = new LoaderVersion(version,
+                    isStableLoaderVersion(version), false);
+            (entry.stable() ? stable : other).add(entry);
+        }
+
+        // 接口不保证顺序，自己按版本号降序排，稳定版优先
+        stable.sort(Comparator.comparing(LoaderVersion::version, VersionOrder.DESCENDING));
+        other.sort(Comparator.comparing(LoaderVersion::version, VersionOrder.DESCENDING));
+
+        List<LoaderVersion> versions = new ArrayList<>(stable);
+        versions.addAll(other);
         if (!versions.isEmpty()) {
-            versions.set(0, new LoaderVersion(versions.get(0).version(), versions.get(0).stable(), true));
+            // 第一个标为推荐
+            versions.set(0, new LoaderVersion(versions.get(0).version(),
+                    versions.get(0).stable(), true));
         }
         return versions;
     }
@@ -269,14 +332,14 @@ public final class LoaderInstaller {
 
     private List<String> neoforgeGameVersions() throws IOException {
         List<String> result = new ArrayList<>();
-        for (String version : mavenVersions(NEOFORGE_METADATA)) {
+        for (String version : mavenVersions(NEOFORGE_METADATA, NEOFORGE_MIRROR_METADATA)) {
             String mc = neoForgeMcVersion(version);
             if (mc != null && !result.contains(mc)) {
                 result.add(mc);
             }
         }
         // 1.20.1 的 NeoForge 走旧坐标
-        for (String full : mavenVersions(NEOFORGE_LEGACY_METADATA)) {
+        for (String full : mavenVersions(NEOFORGE_LEGACY_METADATA, NEOFORGE_LEGACY_MIRROR_METADATA)) {
             int dash = full.indexOf('-');
             if (dash > 0) {
                 String mc = full.substring(0, dash);
@@ -309,12 +372,12 @@ public final class LoaderInstaller {
 
     private List<LoaderVersion> neoforgeLoaderVersions(String mcVersion) throws IOException {
         List<LoaderVersion> versions = new ArrayList<>();
-        for (String version : mavenVersions(NEOFORGE_METADATA)) {
+        for (String version : mavenVersions(NEOFORGE_METADATA,NEOFORGE_MIRROR_METADATA)) {
             if (mcVersion.equals(neoForgeMcVersion(version))) {
                 versions.add(new LoaderVersion(version, isStableLoaderVersion(version), false));
             }
         }
-        for (String full : mavenVersions(NEOFORGE_LEGACY_METADATA)) {
+        for (String full : mavenVersions(NEOFORGE_LEGACY_METADATA,NEOFORGE_LEGACY_MIRROR_METADATA)) {
             String prefix = mcVersion + "-";
             if (full.startsWith(prefix)) {
                 versions.add(new LoaderVersion(full.substring(prefix.length()), true, false));
@@ -335,23 +398,32 @@ public final class LoaderInstaller {
         return loaderVersion != null && loaderVersion.startsWith(mcVersion + "-");
     }
 
-    private List<String> mavenVersions(String metadataUrl) throws IOException {
-        List<String> cached = MAVEN_CACHE.get(metadataUrl);
-        if (cached != null) {
-            return cached;
+    private List<String> mavenVersions(String... candidateUrls) throws IOException {
+        IOException lastException = null;
+        for (String url : candidateUrls) {
+            // 检查缓存
+            List<String> cached = MAVEN_CACHE.get(url);
+            if (cached != null) {
+                return cached;
+            }
+            try {
+                String xml = Http.getString(url);
+                Matcher matcher = XML_VERSION.matcher(xml);
+                List<String> versions = new ArrayList<>();
+                while (matcher.find()) {
+                    versions.add(matcher.group(1).trim());
+                }
+                if (!versions.isEmpty()) {
+                    List<String> immutable = List.copyOf(versions);
+                    MAVEN_CACHE.put(url, immutable);
+                    return immutable; // 成功则直接返回
+                }
+            } catch (IOException e) {
+                lastException = e; // 记录异常，继续尝试下一个
+            }
         }
-        String xml = Http.getString(metadataUrl);
-        Matcher matcher = XML_VERSION.matcher(xml);
-        List<String> versions = new ArrayList<>();
-        while (matcher.find()) {
-            versions.add(matcher.group(1).trim());
-        }
-        if (versions.isEmpty()) {
-            throw new IOException("无法从 " + metadataUrl + " 解析版本列表（返回内容可能不是 maven-metadata.xml）");
-        }
-        List<String> immutable = List.copyOf(versions);
-        MAVEN_CACHE.put(metadataUrl, immutable);
-        return immutable;
+        // 所有候选地址都失败
+        throw new IOException("所有候选地址均无法获取版本列表: " + String.join(", ", candidateUrls), lastException);
     }
 
     /** 清空 maven 元数据缓存（UI 的"刷新"按钮用）。 */

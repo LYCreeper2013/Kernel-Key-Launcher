@@ -2422,6 +2422,89 @@ public final class UiKit {
     private static final java.util.Set<String> ICON_INFLIGHT =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    // ==================== 版本类型图标 ====================
+
+    /** 版本类型：原版 / 快照 / 旧版（Alpha、Beta）/ 整合包 / 光影 / 资源包 */
+    public enum VersionBadge {
+        RELEASE("/Version/Release.png", "正式版"),
+        SNAPSHOT("/Version/Release.png", "预览版"),
+        OLD_ALPHA("/Version/Alpha.png", "Alpha 旧版"),
+        OLD_BETA("/Version/Beta.png", "Beta 旧版"),
+        MODPACK("/Version/Release.png", "整合包"),
+        SHADER("/Version/Release.png", "光影"),
+        RESOURCEPACK("/Version/Release.png", "资源包");
+
+        public final String resource;
+        public final String label;
+
+        VersionBadge(String resource, String label) {
+            this.resource = resource;
+            this.label = label;
+        }
+
+        /** 按 Mojang 清单里的 type 判定 */
+        public static VersionBadge ofManifestType(String type) {
+            if (type == null) {
+                return RELEASE;
+            }
+            return switch (type) {
+                case "release" -> RELEASE;
+                case "snapshot" -> SNAPSHOT;
+                case "old_alpha" -> OLD_ALPHA;
+                case "old_beta" -> OLD_BETA;
+                default -> type.startsWith("old_") ? OLD_ALPHA : RELEASE;
+            };
+        }
+    }
+
+    /**
+     * 版本类型图标：按 Modrinth / 整合包的 version_type 字符串取。
+     *
+     * <p>release 用 Release.png，beta 用 Beta.png，alpha 用 Alpha.png。
+     * 其它值（含 null）一律按正式版处理。</p>
+     */
+    public static ImageIcon versionIconByType(String versionType, int size) {
+        return versionIcon(badgeOfType(versionType), size);
+    }
+
+    /** version_type 字符串转枚举 */
+    public static VersionBadge badgeOfType(String versionType) {
+        if (versionType == null || versionType.isBlank()) {
+            return VersionBadge.RELEASE;
+        }
+        return switch (versionType.toLowerCase(java.util.Locale.ROOT)) {
+            case "beta" -> VersionBadge.OLD_BETA;
+            case "alpha" -> VersionBadge.OLD_ALPHA;
+            default -> VersionBadge.RELEASE;
+        };
+    }
+
+    /** 版本类型小图标的缓存，避免列表滚动时反复读资源 */
+    private static final java.util.Map<String, ImageIcon> VERSION_ICON_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 取版本类型图标。
+     *
+     * @param badge 类型
+     * @param size  边长（按原比例缩放，不拉伸）
+     */
+    public static ImageIcon versionIcon(VersionBadge badge, int size) {
+        if (badge == null || size <= 0) {
+            return null;
+        }
+        String key = badge.resource + "@" + size;
+        ImageIcon cached = VERSION_ICON_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        ImageIcon icon = fittedImageIcon(badge.resource, size, size);
+        if (icon != null) {
+            VERSION_ICON_CACHE.put(key, icon);
+        }
+        return icon;
+    }
+
     /**
      * 列表用的异步图标：命中缓存直接返回，否则先给占位图再后台加载。
      *

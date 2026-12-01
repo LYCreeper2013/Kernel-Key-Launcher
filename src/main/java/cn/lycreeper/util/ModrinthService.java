@@ -118,6 +118,8 @@ public class ModrinthService {
         public String id;
         public String name;
         public String versionNumber;
+        /** release / beta / alpha，Modrinth 给的发版类型 */
+        public String versionType = "release";
         public List<ModFile> files = new ArrayList<>();
         public List<String> gameVersions = new ArrayList<>();
         public List<String> loaders = new ArrayList<>();
@@ -774,6 +776,8 @@ public class ModrinthService {
         version.id = getString(obj, "id");
         version.name = getString(obj, "name");
         version.versionNumber = getString(obj, "version_number");
+        String type = getString(obj, "version_type");
+        version.versionType = type == null || type.isBlank() ? "release" : type;
         version.datePublished = getString(obj, "date_published");
         version.gameVersions = getStringList(obj, "game_versions");
         version.loaders = getStringList(obj, "loaders");

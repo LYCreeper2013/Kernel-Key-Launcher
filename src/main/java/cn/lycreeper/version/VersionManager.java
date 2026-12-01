@@ -73,7 +73,7 @@ public final class VersionManager {
         /** 下拉框等地方直接显示这个。 */
         @Override
         public String toString() {
-            return displayName() + "　(" + id + ")";
+            return id + "　(" + displayName() + ")";
         }
 
         public String detail() {

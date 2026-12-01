@@ -252,8 +252,7 @@ public class LauncherPanel extends JPanel {
         UiKit.styleComboBox(gameVersionCombo);
         gameVersionCombo.setToolTipText("已安装的版本；可在「下载」页安装新版本 (F5 刷新)");
         gameVersionCombo.addActionListener(e -> {
-            VersionManager.InstalledVersion selected =
-                    (VersionManager.InstalledVersion) gameVersionCombo.getSelectedItem();
+            VersionManager.InstalledVersion selected = (VersionManager.InstalledVersion) gameVersionCombo.getSelectedItem();
             if (selected != null) {
                 config.setLastVersion(selected.id);
             }

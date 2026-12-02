@@ -5,5 +5,5 @@ Main-Class: cn.lycreeper.Launcher
 Add-Opens: java.base/java.lang
 Implementation-Title: KKMCL
 Implementation-Vendor: LYCreeper
-Implementation-Version: 1.1.0
+Implementation-Version: 1.3.0
 

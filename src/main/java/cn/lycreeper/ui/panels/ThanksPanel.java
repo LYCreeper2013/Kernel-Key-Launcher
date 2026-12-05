@@ -7,6 +7,7 @@ import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.MatteBorder;
 import java.awt.*;
+import java.net.URI;
 
 /**
  * 「鸣谢」页：开发者、开源项目与特别感谢。
@@ -53,6 +54,97 @@ public class ThanksPanel extends JPanel {
 
     private void lockCardHeight(JPanel card) {
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
+    }
+
+    // ========== 核心开发者 ==========
+
+    private JPanel createDeveloperCard() {
+        JPanel card = createCardPanel("核心开发者");
+
+        UiKit.RoundedPanel devPanel = new UiKit.RoundedPanel(UiKit.PRIMARY_PALE, 12);
+        devPanel.setLayout(new BorderLayout(16, 0));
+        devPanel.setBorder(new EmptyBorder(14, 16, 14, 16));
+        devPanel.setAlignmentX(LEFT_ALIGNMENT);
+
+        JPanel avatarWrapper = new JPanel(new GridBagLayout());
+        avatarWrapper.setOpaque(false);
+        avatarWrapper.setPreferredSize(new Dimension(80, 80));
+        JLabel avatarLabel = new JLabel();
+        avatarLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        avatarLabel.setVerticalAlignment(SwingConstants.CENTER);
+        avatarLabel.setPreferredSize(new Dimension(76, 76));
+        ImageIcon avatar = UiKit.imageIcon("/LYCreeper.png", 70, 14);
+        if (avatar != null) {
+            avatarLabel.setIcon(avatar);
+        } else {
+            avatarLabel.setText("L");
+            avatarLabel.setFont(UiKit.font(Font.BOLD, 30));
+            avatarLabel.setForeground(UiKit.PRIMARY_DARK);
+        }
+        avatarLabel.setBorder(new CompoundBorder(
+                new UiKit.RoundedBorder(UiKit.PRIMARY_SOFT, 14, 2),
+                new EmptyBorder(2, 2, 2, 2)));
+        avatarWrapper.add(avatarLabel);
+
+        JPanel infoPanel = new JPanel();
+        infoPanel.setOpaque(false);
+        infoPanel.setLayout(new BoxLayout(infoPanel, BoxLayout.Y_AXIS));
+
+        JLabel nameLabel = new JLabel("LYCreeper");
+        nameLabel.setFont(UiKit.font(Font.BOLD, 18));
+        nameLabel.setForeground(UiKit.TEXT);
+        nameLabel.setAlignmentX(LEFT_ALIGNMENT);
+
+        JLabel roleLabel = new JLabel("核心开发 · 架构设计 · 项目维护");
+        roleLabel.setFont(UiKit.LABEL_FONT);
+        roleLabel.setForeground(UiKit.TEXT_SECONDARY);
+        roleLabel.setAlignmentX(LEFT_ALIGNMENT);
+
+        JPanel tagPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        tagPanel.setOpaque(false);
+        tagPanel.setAlignmentX(LEFT_ALIGNMENT);
+
+        String[] tags = {"Java", "Swing", "Minecraft", "Modrinth API"};
+        Color[] tagColors = {
+                UiKit.DARK,
+                UiKit.PRIMARY_DARK,
+                UiKit.SUCCESS_DARK,
+                UiKit.TEXT_SECONDARY
+        };
+        for (int i = 0; i < tags.length; i++) {
+            Color color = tagColors[i % tagColors.length];
+            JLabel tagLabel = UiKit.pill(tags[i], color, Color.WHITE);
+            tagLabel.setFont(UiKit.TINY_FONT);
+            tagLabel.setBorder(new CompoundBorder(
+                    new UiKit.RoundedBorder(UiKit.mix(color, Color.WHITE, 0.72f), 10),
+                    new EmptyBorder(2, 8, 2, 8)));
+            tagPanel.add(tagLabel);
+        }
+
+        // 「金币！！！」打赏按钮：加入 tagPanel 才会显示
+        JButton goldButton = UiKit.smallButton("金币！！！", UiKit.PRIMARY);
+        String goldUrl = "https://ifdian.net/a/LYCreeper";
+        goldButton.setToolTipText(goldUrl);
+        goldButton.addActionListener(e -> openUrl(goldUrl));
+        tagPanel.add(goldButton);
+
+        infoPanel.add(nameLabel);
+        infoPanel.add(Box.createVerticalStrut(3));
+        infoPanel.add(roleLabel);
+        infoPanel.add(Box.createVerticalStrut(6));
+        infoPanel.add(tagPanel);
+
+        devPanel.add(avatarWrapper, BorderLayout.WEST);
+        devPanel.add(infoPanel, BorderLayout.CENTER);
+
+        card.add(devPanel);
+
+        // 内容加完之后，再按实际首选高度锁定（避免按钮被裁掉）
+        int devHeight = Math.max(104, devPanel.getPreferredSize().height);
+        devPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, devHeight));
+
+        lockCardHeight(card);
+        return card;
     }
 
     // ========== 项目主页 ==========
@@ -115,9 +207,9 @@ public class ThanksPanel extends JPanel {
     /** 用系统浏览器打开链接，失败就弹提示 */
     private static void openUrl(String url) {
         try {
-            java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
-            if (desktop.isSupported(java.awt.Desktop.Action.BROWSE)) {
-                desktop.browse(java.net.URI.create(url));
+            Desktop desktop = Desktop.getDesktop();
+            if (desktop.isSupported(Desktop.Action.BROWSE)) {
+                desktop.browse(URI.create(url));
                 return;
             }
         } catch (Exception ignored) {
@@ -127,85 +219,7 @@ public class ThanksPanel extends JPanel {
                 "打开链接失败", JOptionPane.INFORMATION_MESSAGE);
     }
 
-    // ========== 核心开发者 ==========
 
-    private JPanel createDeveloperCard() {
-        JPanel card = createCardPanel("核心开发者");
-
-        UiKit.RoundedPanel devPanel = new UiKit.RoundedPanel(UiKit.PRIMARY_PALE, 12);
-        devPanel.setLayout(new BorderLayout(16, 0));
-        devPanel.setBorder(new EmptyBorder(14, 16, 14, 16));
-        devPanel.setAlignmentX(LEFT_ALIGNMENT);
-        devPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 104));
-
-        JPanel avatarWrapper = new JPanel(new GridBagLayout());
-        avatarWrapper.setOpaque(false);
-        avatarWrapper.setPreferredSize(new Dimension(80, 80));
-        JLabel avatarLabel = new JLabel();
-        avatarLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        avatarLabel.setVerticalAlignment(SwingConstants.CENTER);
-        avatarLabel.setPreferredSize(new Dimension(76, 76));
-        ImageIcon avatar = UiKit.imageIcon("/LYCreeper.png", 70, 14);
-        if (avatar != null) {
-            avatarLabel.setIcon(avatar);
-        } else {
-            avatarLabel.setText("L");
-            avatarLabel.setFont(UiKit.font(Font.BOLD, 30));
-            avatarLabel.setForeground(UiKit.PRIMARY_DARK);
-        }
-        avatarLabel.setBorder(new CompoundBorder(
-                new UiKit.RoundedBorder(UiKit.PRIMARY_SOFT, 14, 2),
-                new EmptyBorder(2, 2, 2, 2)));
-        avatarWrapper.add(avatarLabel);
-
-        JPanel infoPanel = new JPanel();
-        infoPanel.setOpaque(false);
-        infoPanel.setLayout(new BoxLayout(infoPanel, BoxLayout.Y_AXIS));
-
-        JLabel nameLabel = new JLabel("LYCreeper");
-        nameLabel.setFont(UiKit.font(Font.BOLD, 18));
-        nameLabel.setForeground(UiKit.TEXT);
-        nameLabel.setAlignmentX(LEFT_ALIGNMENT);
-
-        JLabel roleLabel = new JLabel("核心开发 · 架构设计 · 项目维护");
-        roleLabel.setFont(UiKit.LABEL_FONT);
-        roleLabel.setForeground(UiKit.TEXT_SECONDARY);
-        roleLabel.setAlignmentX(LEFT_ALIGNMENT);
-
-        JPanel tagPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        tagPanel.setOpaque(false);
-        tagPanel.setAlignmentX(LEFT_ALIGNMENT);
-
-        String[] tags = {"Java", "Swing", "Minecraft", "Modrinth API"};
-        Color[] tagColors = {
-                UiKit.DARK,
-                UiKit.PRIMARY_DARK,
-                UiKit.SUCCESS_DARK,
-                UiKit.TEXT_SECONDARY
-        };
-        for (int i = 0; i < tags.length; i++) {
-            Color color = tagColors[i % tagColors.length];
-            JLabel tagLabel = UiKit.pill(tags[i], color, Color.WHITE);
-            tagLabel.setFont(UiKit.TINY_FONT);
-            tagLabel.setBorder(new CompoundBorder(
-                    new UiKit.RoundedBorder(UiKit.mix(color, Color.WHITE, 0.72f), 10),
-                    new EmptyBorder(2, 8, 2, 8)));
-            tagPanel.add(tagLabel);
-        }
-
-        infoPanel.add(nameLabel);
-        infoPanel.add(Box.createVerticalStrut(3));
-        infoPanel.add(roleLabel);
-        infoPanel.add(Box.createVerticalStrut(6));
-        infoPanel.add(tagPanel);
-
-        devPanel.add(avatarWrapper, BorderLayout.WEST);
-        devPanel.add(infoPanel, BorderLayout.CENTER);
-
-        card.add(devPanel);
-        lockCardHeight(card);
-        return card;
-    }
 
     // ========== 开源项目 ==========
 
@@ -225,7 +239,7 @@ public class ThanksPanel extends JPanel {
                 UiKit.TEXT_SECONDARY, "/modrinth.png"));
         card.add(Box.createVerticalStrut(7));
         card.add(createProjectItem("麦块开放 API", "模组 / 资源包 / 光影 / 整合包的中文翻译",
-                new java.awt.Color(0x16A34A), "/mark.png"));
+                new Color(0x16A34A), "/mark.png"));
 
         lockCardHeight(card);
         return card;

@@ -111,6 +111,7 @@ public final class LoaderInstaller {
             case QUILT -> quiltGameVersions();
             case FORGE -> forgeGameVersions();
             case NEOFORGE -> neoforgeGameVersions();
+            case OPTIFINE -> throw new IOException("OptiFine 请使用 OptiFineInstaller 安装");
             case VANILLA -> VersionManifest.all().stream()
                     .map(VersionManifest.ManifestVersion::id)
                     .toList();
@@ -125,6 +126,7 @@ public final class LoaderInstaller {
             case QUILT -> quiltLoaderVersions(mcVersion);
             case FORGE -> forgeLoaderVersions(mcVersion);
             case NEOFORGE -> neoforgeLoaderVersions(mcVersion);
+            case OPTIFINE -> throw new IOException("OptiFine 请使用 OptiFineInstaller 安装");
             case VANILLA -> List.of();
         };
     }
@@ -439,6 +441,7 @@ public final class LoaderInstaller {
             case QUILT -> "quilt-loader-" + loaderVersion + "-" + mcVersion;
             case FORGE -> mcVersion + "-forge-" + loaderVersion;
             case NEOFORGE -> mcVersion + "-neoforge-" + loaderVersion;
+            case OPTIFINE -> mcVersion + "-OptiFine_" + loaderVersion;
             case VANILLA -> mcVersion;
         };
     }
@@ -474,6 +477,7 @@ public final class LoaderInstaller {
             case QUILT -> installFromMetaProfile(type, QUILT_META, mcVersion, loaderVersion, versionId, monitor);
             case FORGE -> installWithOfficialInstaller(type, mcVersion, loaderVersion, versionId, javaPath, monitor);
             case NEOFORGE -> installWithOfficialInstaller(type, mcVersion, loaderVersion, versionId, javaPath, monitor);
+            case OPTIFINE -> throw new IOException("OptiFine 请使用 OptiFineInstaller 安装");
             default -> throw new IllegalArgumentException("不支持的加载器: " + type);
         }
 

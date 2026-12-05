@@ -12,14 +12,6 @@ import javax.swing.SwingUtilities;
 
 public class Launcher {
     public static void main(String[] args) {
-        System.out.println("JDK 版本: " + System.getProperty("java.version"));
-        System.out.println("██╗   ██╗  ██╗   ██╗  ███╗   ███╗    ██████╗   ██╗      ");
-        System.out.println("██║ ██╔╝   ██║ ██╔╝   ████╗ ████║  ██╔═════╝   ██║      ");
-        System.out.println("█████╔╝    █████╔╝    ██╔████╔██║  ██║         ██║      ");
-        System.out.println("██╔═██╗    ██╔═██╗    ██║╚██╔╝██║  ██║         ██║      ");
-        System.out.println("██║   ██╗  ██║  ██╗   ██║ ╚═╝ ██║   ╚██████╗   ███████╗ ");
-        System.out.println("╚═╝   ╚═╝  ╚═╝   ╚═╝  ╚═╝     ╚═╝    ╚═════╝   ╚══════╝ ");
-
         // 字体抗锯齿：Swing 在高分屏上更接近原生应用的观感。
         System.setProperty("awt.useSystemAAFontSettings", "on");
         System.setProperty("swing.aatext", "true");

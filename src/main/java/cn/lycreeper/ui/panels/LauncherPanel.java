@@ -48,9 +48,6 @@ public class LauncherPanel extends JPanel {
     private JButton launchButton;
     private JButton refreshButton;
     private JButton manageButton;
-    private JComboBox<JavaEntry> javaPathCombo;
-    private JTextField minMemoryText;
-    private JTextField maxMemoryText;
     private JRadioButton offlineRadio;
     private JRadioButton microsoftRadio;
     private JTextField offlineNameText;
@@ -120,6 +117,11 @@ public class LauncherPanel extends JPanel {
     private static final int CONTROL_HEIGHT = UiKit.CONTROL_HEIGHT;
     private static final int PAGE_PADDING = UiKit.PAGE_PADDING;
 
+    /** 登录头像边长：比原来的 68 放大一圈，名字与 UUID 列在下方 */
+    private static final int AVATAR_SIZE = 104;
+    /** 头像圆角，跟随边长放大 */
+    private static final int AVATAR_ARC = 18;
+
     /** Java 下拉框里的一个条目（版本号在扫描时已探明，切换时无需再起子进程）。 */
     private record JavaEntry(String path, int version, String type) {
         boolean automatic() {
@@ -143,7 +145,6 @@ public class LauncherPanel extends JPanel {
         setLayout(new BorderLayout());
         setBackground(UiKit.BG);
         initUI();
-        loadJavaVersions();
         loadGameVersions();
 
         // 其它面板安装了新版本 / 改了游戏目录之后自动刷新
@@ -173,7 +174,6 @@ public class LauncherPanel extends JPanel {
         addLog("版本隔离: " + (config.isVersionIsolation()
                 ? "已开启（每个版本独立目录）"
                 : "已关闭（所有版本共用游戏目录）"));
-        loadJavaVersions();
         loadGameVersions();
     }
 
@@ -335,154 +335,14 @@ public class LauncherPanel extends JPanel {
         leftPanel.setBackground(UiKit.BG);
         leftPanel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, PAGE_PADDING));
 
-        // Java 设置卡片
-        JPanel javaCard = createCardPanel("Java 设置");
-        JPanel javaBox = new JPanel();
-        javaBox.setOpaque(false);
-        javaBox.setLayout(new BoxLayout(javaBox, BoxLayout.Y_AXIS));
-        javaBox.setAlignmentX(LEFT_ALIGNMENT);
-
-        JPanel javaRow = new JPanel(new BorderLayout(10, 0));
-        javaRow.setOpaque(false);
-        JLabel javaLabel = new JLabel("Java 路径");
-        javaLabel.setFont(UiKit.SMALL_FONT);
-        javaLabel.setForeground(UiKit.TEXT_SECONDARY);
-        javaLabel.setPreferredSize(new Dimension(72, 20));
-
-        javaPathCombo = new JComboBox<>();
-        javaPathCombo.setPreferredSize(new Dimension(260, CONTROL_HEIGHT));
-        javaPathCombo.setToolTipText("启动游戏使用的 Java；留空则由启动器自动挑选");
-        UiKit.styleComboBox(javaPathCombo);
-        javaPathCombo.addActionListener(e -> {
-            if (updatingJavaCombo) {
-                return;
-            }
-            JavaEntry entry = (JavaEntry) javaPathCombo.getSelectedItem();
-            if (entry != null) {
-                // 空路径 = 自动选择；也写回配置，切回自动后不会残留旧路径
-                config.setJavaPath(entry.path());
-            }
-        });
-
-        JPanel javaButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        javaButtons.setOpaque(false);
-        JButton browseJavaBtn = UiKit.smallSecondaryButton("浏览…");
-        browseJavaBtn.setToolTipText("手动选择 java 可执行文件");
-        browseJavaBtn.addActionListener(e -> pickJavaPath());
-        JButton downloadJavaBtn = UiKit.smallButton("下载 Java…", UiKit.PRIMARY);
-        downloadJavaBtn.setToolTipText("本机没有合适的 Java？让启动器自动下载 Temurin JRE");
-        downloadJavaBtn.addActionListener(e -> openJavaDownload(guessRequiredJava()));
-        javaButtons.add(browseJavaBtn);
-        javaButtons.add(downloadJavaBtn);
-
-        javaRow.add(javaLabel, BorderLayout.WEST);
-        javaRow.add(javaPathCombo, BorderLayout.CENTER);
-        javaRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, CONTROL_HEIGHT));
-        javaButtons.setMaximumSize(new Dimension(Integer.MAX_VALUE, CONTROL_HEIGHT));
-        javaBox.add(javaRow);
-        javaBox.add(Box.createVerticalStrut(GAP_SM));
-        javaBox.add(javaButtons);
-        javaCard.add(javaBox);
-        javaCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, javaCard.getPreferredSize().height));
-
-        // 内存设置卡片
-        JPanel memoryCard = createCardPanel("内存设置");
-        JPanel memoryBox = new JPanel();
-        memoryBox.setOpaque(false);
-        memoryBox.setLayout(new BoxLayout(memoryBox, BoxLayout.Y_AXIS));
-        memoryBox.setAlignmentX(LEFT_ALIGNMENT);
-
-        JPanel memoryRow = new JPanel();
-        memoryRow.setOpaque(false);
-        memoryRow.setLayout(new BoxLayout(memoryRow, BoxLayout.X_AXIS));
-
-        JLabel minLabel = new JLabel("最小");
-        minLabel.setFont(UiKit.SMALL_FONT);
-        minLabel.setForeground(UiKit.TEXT_SECONDARY);
-        minMemoryText = new JTextField(String.valueOf(config.getMinMemoryMb()), 5);
-        UiKit.styleTextField(minMemoryText);
-        minMemoryText.setHorizontalAlignment(JTextField.RIGHT);
-        minMemoryText.setPreferredSize(new Dimension(66, CONTROL_HEIGHT));
-        minMemoryText.setMaximumSize(new Dimension(66, CONTROL_HEIGHT));
-        JLabel mbLabel1 = new JLabel("MB");
-        mbLabel1.setFont(UiKit.SMALL_FONT);
-        mbLabel1.setForeground(UiKit.MUTED);
-
-        JLabel maxLabel = new JLabel("最大");
-        maxLabel.setFont(UiKit.SMALL_FONT);
-        maxLabel.setForeground(UiKit.TEXT_SECONDARY);
-        maxMemoryText = new JTextField(String.valueOf(config.getMaxMemoryMb()), 5);
-        UiKit.styleTextField(maxMemoryText);
-        maxMemoryText.setHorizontalAlignment(JTextField.RIGHT);
-        maxMemoryText.setPreferredSize(new Dimension(66, CONTROL_HEIGHT));
-        maxMemoryText.setMaximumSize(new Dimension(66, CONTROL_HEIGHT));
-        JLabel mbLabel2 = new JLabel("MB");
-        mbLabel2.setFont(UiKit.SMALL_FONT);
-        mbLabel2.setForeground(UiKit.MUTED);
-
-        FocusAdapter memorySaver = new FocusAdapter() {
-            @Override
-            public void focusLost(FocusEvent e) {
-                saveMemoryToConfig();
-            }
-        };
-        minMemoryText.addFocusListener(memorySaver);
-        maxMemoryText.addFocusListener(memorySaver);
-
-        memoryRow.add(minLabel);
-        memoryRow.add(Box.createHorizontalStrut(8));
-        memoryRow.add(minMemoryText);
-        memoryRow.add(Box.createHorizontalStrut(5));
-        memoryRow.add(mbLabel1);
-        memoryRow.add(Box.createHorizontalStrut(18));
-        memoryRow.add(maxLabel);
-        memoryRow.add(Box.createHorizontalStrut(8));
-        memoryRow.add(maxMemoryText);
-        memoryRow.add(Box.createHorizontalStrut(5));
-        memoryRow.add(mbLabel2);
-        memoryRow.add(Box.createHorizontalGlue());
-
-        // 内存预设按钮
-        JPanel presetRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        presetRow.setOpaque(false);
-        JLabel presetLabel = new JLabel("预设");
-        presetLabel.setFont(UiKit.SMALL_FONT);
-        presetLabel.setForeground(UiKit.MUTED);
-        JButton presetBtn1 = UiKit.chipButton("2 GB");
-        JButton presetBtn2 = UiKit.chipButton("4 GB");
-        JButton presetBtn3 = UiKit.chipButton("8 GB");
-
-        presetBtn1.addActionListener(e -> {
-            maxMemoryText.setText("2048");
-            saveMemoryToConfig();
-        });
-        presetBtn2.addActionListener(e -> {
-            maxMemoryText.setText("4096");
-            saveMemoryToConfig();
-        });
-        presetBtn3.addActionListener(e -> {
-            maxMemoryText.setText("8192");
-            saveMemoryToConfig();
-        });
-
-        presetRow.add(presetLabel);
-        presetRow.add(presetBtn1);
-        presetRow.add(presetBtn2);
-        presetRow.add(presetBtn3);
-
-        memoryRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, CONTROL_HEIGHT));
-        presetRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, CONTROL_HEIGHT));
-        memoryBox.add(memoryRow);
-        memoryBox.add(Box.createVerticalStrut(GAP_SM));
-        memoryBox.add(presetRow);
-        memoryCard.add(memoryBox);
-        memoryCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, memoryCard.getPreferredSize().height));
-
-        // 登录设置卡片
+        // 登录设置卡片：Java 与内存已挪到「设置 → 通用」，
+        // 这里只剩登录，卡片绷满整个左栏高度。
         loginCard = createCardPanel("登录设置");
         JPanel loginPanel = createLoginPanel();
         loginCard.add(loginPanel);
-        loginCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, loginCard.getPreferredSize().height));
+        loginCard.setAlignmentX(LEFT_ALIGNMENT);
+        // 允许纵向拉伸，把 Java / 内存卡片腾出的空间全吃下来
+        loginCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
 
         // 进度条
         progressBar = new JProgressBar(0, 100);
@@ -507,14 +367,10 @@ public class LauncherPanel extends JPanel {
         launchArea.setMaximumSize(new Dimension(Integer.MAX_VALUE,
                 launchArea.getPreferredSize().height));
 
-        leftPanel.add(javaCard);
-        leftPanel.add(Box.createVerticalStrut(GAP_LG));
-        leftPanel.add(memoryCard);
-        leftPanel.add(Box.createVerticalStrut(GAP_LG));
+        // 登录卡片吃掉所有剩余高度，启动按钮固定在底部
         leftPanel.add(loginCard);
         leftPanel.add(Box.createVerticalStrut(GAP_LG));
         leftPanel.add(launchArea);
-        leftPanel.add(Box.createVerticalGlue());
 
         return leftPanel;
     }
@@ -546,10 +402,16 @@ public class LauncherPanel extends JPanel {
     }
 
     private JPanel createLoginPanel() {
-        JPanel loginPanel = new JPanel();
+        // 外层用 BorderLayout，把内容整体压到 NORTH。
+        // 登录卡片会被拉长占满左栏，如果直接用 BoxLayout，
+        // 多余高度会分摊给每个子组件，头像和按钮就被拉开了。
+        JPanel loginPanel = new JPanel(new BorderLayout());
         loginPanel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
         loginPanel.setBackground(UiKit.CARD_BG);
-        loginPanel.setLayout(new BoxLayout(loginPanel, BoxLayout.Y_AXIS));
+
+        JPanel content = new JPanel();
+        content.setBackground(UiKit.CARD_BG);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
 
         // 登录方式选择
         JPanel radioPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 5));
@@ -573,7 +435,7 @@ public class LauncherPanel extends JPanel {
         radioPanel.add(Box.createHorizontalGlue());
 
         // 离线登录面板
-        offlinePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        offlinePanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
         offlinePanel.setBackground(UiKit.CARD_BG);
         JLabel nameLabel = new JLabel("玩家名");
         nameLabel.setFont(UiKit.SMALL_FONT);
@@ -596,11 +458,13 @@ public class LauncherPanel extends JPanel {
         microsoftPanel = createMicrosoftPanel();
         microsoftPanel.setVisible(false);
 
-        loginPanel.add(radioPanel);
-        loginPanel.add(offlinePanel);
-        loginPanel.add(microsoftPanel);
-        loginPanel.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(radioPanel);
+        content.add(offlinePanel);
+        content.add(microsoftPanel);
+        content.setAlignmentX(LEFT_ALIGNMENT);
 
+        loginPanel.add(content, BorderLayout.NORTH);
+        loginPanel.setAlignmentX(LEFT_ALIGNMENT);
         return loginPanel;
     }
 
@@ -662,7 +526,8 @@ public class LauncherPanel extends JPanel {
         // 先用本地图标占位，头像到了再换
         showFallbackAvatar();
 
-        HeadService.getHeadFrontAsync(account.uuid, 64, true)
+        // 源图取 128，缩到 104 时边缘更干净
+        HeadService.getHeadFrontAsync(account.uuid, 128, true)
                 .thenAccept(head -> SwingUtilities.invokeLater(() -> {
                     if (head != null) {
                         microsoftAvatarLabel.setIcon(new ImageIcon(head));
@@ -679,7 +544,8 @@ public class LauncherPanel extends JPanel {
 
     // 没有头像就显示 Minecraft 图标
     private void showFallbackAvatar() {
-        microsoftAvatarLabel.setIcon(UiKit.imageIcon("/pack.png", 42, 10));
+        microsoftAvatarLabel.setIcon(UiKit.imageIcon("/pack.png",
+                AVATAR_SIZE - 8, AVATAR_ARC));
         microsoftAvatarLabel.setText("");
     }
 
@@ -715,42 +581,48 @@ public class LauncherPanel extends JPanel {
         panel.setBackground(UiKit.CARD_BG);
         panel.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
 
-        // 头像显示
-        JPanel avatarPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
-        avatarPanel.setBackground(UiKit.CARD_BG);
+        // 头像：单独一行，水平居中
+        JPanel avatarRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        avatarRow.setBackground(UiKit.CARD_BG);
+        avatarRow.setAlignmentX(Component.CENTER_ALIGNMENT);
+        avatarRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, AVATAR_SIZE + 12));
 
         microsoftAvatarLabel = new JLabel();
-        microsoftAvatarLabel.setPreferredSize(new Dimension(68, 68));
+        microsoftAvatarLabel.setPreferredSize(new Dimension(AVATAR_SIZE, AVATAR_SIZE));
+        microsoftAvatarLabel.setMinimumSize(new Dimension(AVATAR_SIZE, AVATAR_SIZE));
         microsoftAvatarLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        microsoftAvatarLabel.setVerticalAlignment(SwingConstants.CENTER);
         microsoftAvatarLabel.setBorder(new CompoundBorder(
-                new UiKit.RoundedBorder(UiKit.PRIMARY_SOFT, 12, 1),
+                new UiKit.RoundedBorder(UiKit.PRIMARY_SOFT, AVATAR_ARC, 1),
                 new EmptyBorder(2, 2, 2, 2)));
         microsoftAvatarLabel.setBackground(UiKit.PRIMARY_PALE);
         microsoftAvatarLabel.setOpaque(true);
-        avatarPanel.add(microsoftAvatarLabel);
+        avatarRow.add(microsoftAvatarLabel);
+        panel.add(avatarRow);
+        panel.add(Box.createVerticalStrut(GAP_SM));
 
-        // 用户信息区域
-        JPanel infoWrapper = new JPanel();
-        infoWrapper.setLayout(new BoxLayout(infoWrapper, BoxLayout.Y_AXIS));
-        infoWrapper.setBackground(UiKit.CARD_BG);
-
+        // 用户名与 UUID 都放在头像正下方，整体居中
         microsoftUsernameLabel = new JLabel("未登录");
         microsoftUsernameLabel.setFont(BOLD_FONT);
         microsoftUsernameLabel.setForeground(UiKit.TEXT);
+        microsoftUsernameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        microsoftUsernameLabel.setHorizontalAlignment(SwingConstants.CENTER);
 
         microsoftUUIDLabel = new JLabel("");
         microsoftUUIDLabel.setFont(UiKit.TINY_FONT);
         microsoftUUIDLabel.setForeground(UiKit.MUTED);
+        microsoftUUIDLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        microsoftUUIDLabel.setHorizontalAlignment(SwingConstants.CENTER);
 
-        infoWrapper.add(microsoftUsernameLabel);
-        infoWrapper.add(microsoftUUIDLabel);
-        avatarPanel.add(infoWrapper);
+        panel.add(microsoftUsernameLabel);
+        panel.add(Box.createVerticalStrut(2));
+        panel.add(microsoftUUIDLabel);
+        panel.add(Box.createVerticalStrut(GAP_SM));
 
-        panel.add(avatarPanel);
-
-        // 按钮面板
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
+        // 按钮面板：跟头像一起居中
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 5));
         buttonPanel.setBackground(UiKit.CARD_BG);
+        buttonPanel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         microsoftLoginBtn = UiKit.smallButton("登录", UiKit.PRIMARY);
         microsoftCancelBtn = UiKit.smallSecondaryButton("取消");
@@ -782,8 +654,9 @@ public class LauncherPanel extends JPanel {
         microsoftStatusLabel = new JLabel("点击登录按钮开始正版验证");
         microsoftStatusLabel.setFont(UiKit.SMALL_FONT);
         microsoftStatusLabel.setForeground(UiKit.MUTED);
-        microsoftStatusLabel.setBorder(BorderFactory.createEmptyBorder(0, 10, 5, 0));
-        microsoftStatusLabel.setAlignmentX(LEFT_ALIGNMENT);
+        microsoftStatusLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 5, 0));
+        microsoftStatusLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        microsoftStatusLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         panel.add(microsoftStatusLabel);
 
         return panel;
@@ -1026,77 +899,6 @@ public class LauncherPanel extends JPanel {
         });
     }
 
-    /** 手动挑选 Java 可执行文件。 */
-    private void pickJavaPath() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("选择 java 可执行文件");
-        chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
-        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
-            return;
-        }
-        File selected = chooser.getSelectedFile();
-        String path = selected.getAbsolutePath();
-        if (!JavaUtil.isUsableJava(path)) {
-            JOptionPane.showMessageDialog(this, "请选择 java（或 java.exe）可执行文件",
-                    "不是有效的 Java", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        Async.supplyThen(() -> JavaUtil.findJavaInstallations().stream()
-                        .filter(info -> info.path.equalsIgnoreCase(path))
-                        .findFirst().orElse(null),
-                info -> {
-                    JavaEntry entry = info == null
-                            ? new JavaEntry(path, 0, "自定义")
-                            : new JavaEntry(info.path, info.version, info.type);
-                    insertJavaEntry(entry);
-                    config.setJavaPath(path);
-                    addLog("已选择 Java: " + entry);
-                }, error -> addLog("检测 Java 失败: " + error.getMessage()));
-    }
-
-    /** 打开自动下载 Java 对话框；安装成功后自动选中。 */
-    private void openJavaDownload(int requiredMajor) {
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        new JavaDownloadDialog(owner, requiredMajor, (path, major) -> {
-            insertJavaEntry(new JavaEntry(path, major, "Temurin JRE"));
-            config.setJavaPath(path);
-            try {
-                config.save();
-            } catch (RuntimeException e) {
-                addLog("保存 Java 设置失败: " + e.getMessage());
-            }
-            addLog("[成功] 已下载并选择 Java " + major + ": " + path);
-        }).setVisible(true);
-    }
-
-    /** 当前选中版本需要的 Java 大版本，用于预选下载项。 */
-    private int guessRequiredJava() {
-        VersionManager.InstalledVersion version =
-                (VersionManager.InstalledVersion) gameVersionCombo.getSelectedItem();
-        if (version != null) {
-            try {
-                return new cn.lycreeper.version.VersionResolver(gameDir)
-                        .resolve(version.id).requiredJavaMajor();
-            } catch (IOException | RuntimeException ignored) {
-                // 版本 JSON 读不到就用通用值
-            }
-        }
-        return 21;
-    }
-
-    private void insertJavaEntry(JavaEntry entry) {
-        for (int i = 0; i < javaPathCombo.getItemCount(); i++) {
-            if (javaPathCombo.getItemAt(i).path().equalsIgnoreCase(entry.path())) {
-                javaPathCombo.setSelectedIndex(i);
-                return;
-            }
-        }
-        // 保持"自动选择"始终在第一项，手动/下载的 Java 插到它下面
-        int index = javaPathCombo.getItemCount() > 0 && javaPathCombo.getItemAt(0).automatic() ? 1 : 0;
-        javaPathCombo.insertItemAt(entry, Math.min(index, javaPathCombo.getItemCount()));
-        javaPathCombo.setSelectedIndex(Math.min(index, javaPathCombo.getItemCount() - 1));
-    }
-
     private void switchLoginPanel() {
         if (offlineRadio.isSelected()) {
             offlinePanel.setVisible(true);
@@ -1114,11 +916,10 @@ public class LauncherPanel extends JPanel {
                 microsoftAvatarLabel.setText("");
             }
         }
-        // 登录卡片创建时按离线面板高度锁定了最大高度；
-        // 切回正版面板要重算，否则头像区域会被裁
+        // 切换登录面板只是换内部可见区域，卡片继续保持拉伸占满左栏。
+        // 这里绝对不能重设 maximumSize，否则启动后自动登录一回调，
+        // 卡片就会缩回 preferred 高度、跑回顶部（曾出现约 0.6s 后收缩的跳动）。
         loginCard.revalidate();
-        loginCard.setMaximumSize(new Dimension(Integer.MAX_VALUE,
-                loginCard.getPreferredSize().height));
         revalidate();
         repaint();
     }
@@ -1201,53 +1002,6 @@ public class LauncherPanel extends JPanel {
         });
     }
 
-    private void loadJavaVersions() {
-        addLog("正在搜索 Java...");
-        Async.supplyThen(JavaUtil::findJavaInstallations, javaList -> {
-            String saved = config.getJavaPath();
-            boolean restored = false;
-
-            updatingJavaCombo = true;
-            try {
-                javaPathCombo.removeAllItems();
-                // 第一项固定是"自动选择"：由启动引擎按版本要求挑选最合适的 Java
-                javaPathCombo.addItem(new JavaEntry("", 0, "自动选择"));
-                for (JavaUtil.JavaInfo info : javaList) {
-                    javaPathCombo.addItem(new JavaEntry(info.path, info.version, info.type));
-                }
-
-                if (!saved.isBlank()) {
-                    for (int i = 1; i < javaPathCombo.getItemCount(); i++) {
-                        if (javaPathCombo.getItemAt(i).path().equalsIgnoreCase(saved)) {
-                            javaPathCombo.setSelectedIndex(i);
-                            restored = true;
-                            break;
-                        }
-                    }
-                    // 配置里的路径不在扫描结果里也保留（用户手动指定过）
-                    if (!restored && JavaUtil.isUsableJava(saved)) {
-                        javaPathCombo.insertItemAt(new JavaEntry(saved, 0, "自定义"), 1);
-                        javaPathCombo.setSelectedIndex(1);
-                        restored = true;
-                    }
-                }
-                if (!restored) {
-                    javaPathCombo.setSelectedIndex(0);
-                }
-            } finally {
-                updatingJavaCombo = false;
-            }
-
-            addLog("找到 " + javaList.size() + " 个 Java 运行时"
-                    + (restored ? "" : "，当前使用自动选择"));
-            if (javaList.isEmpty()) {
-                addLog("[警告] 未找到任何 Java，可点击「下载 Java…」自动安装");
-            } else if (javaList.stream().noneMatch(j -> j.version >= 17)) {
-                addLog("[警告] 未找到 Java 17+，部分新版本游戏与 Mod 无法启动；可点击「下载 Java…」");
-            }
-        }, error -> addLog("搜索 Java 失败: " + error.getMessage()));
-    }
-
     private void loadGameVersions() {
         addLog("正在扫描已安装的版本...");
         Async.supplyThen(versionManager::list, versions -> {
@@ -1299,12 +1053,28 @@ public class LauncherPanel extends JPanel {
             case QUILT -> UiKit.TEXT_SECONDARY;
             case FORGE -> UiKit.TEXT_SECONDARY;
             case NEOFORGE -> UiKit.TEXT_SECONDARY;
+            case OPTIFINE -> UiKit.SUCCESS_DARK;
             case VANILLA -> UiKit.PRIMARY_DARK;
         });
     }
 
-    private boolean validateVersionCompatibility(VersionManager.InstalledVersion version, JavaEntry javaEntry) {
-        int javaVersion = javaEntry == null ? 0 : javaEntry.version();
+    /** 探测配置里 Java 的大版本；空路径或探测失败返回 0 表示交给启动引擎判断 */
+    private int detectJavaMajor(String javaPath) {
+        if (javaPath == null || javaPath.isBlank()) {
+            return 0;
+        }
+        try {
+            return JavaUtil.findJavaInstallations().stream()
+                    .filter(info -> info.path.equalsIgnoreCase(javaPath))
+                    .mapToInt(info -> info.version)
+                    .findFirst().orElse(0);
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    private boolean validateVersionCompatibility(VersionManager.InstalledVersion version,
+                                                 int javaVersion) {
         if (javaVersion <= 0) {
             // 自定义路径没探测出版本号，交给启动引擎按版本要求校验
             return true;
@@ -1312,6 +1082,7 @@ public class LauncherPanel extends JPanel {
         int required = switch (version.loader) {
             case FORGE, NEOFORGE -> 17;
             case FABRIC, QUILT -> 17;
+            case OPTIFINE -> 8;
             case VANILLA -> 8;
         };
         if (javaVersion >= required) {
@@ -1328,31 +1099,9 @@ public class LauncherPanel extends JPanel {
         return result == JOptionPane.YES_OPTION;
     }
 
-    /** 把两个内存输入框写回配置（非法输入回填实际生效值）。 */
-    private void saveMemoryToConfig() {
-        config.setMinMemoryMb(parseMemory(minMemoryText, config.getMinMemoryMb()));
-        config.setMaxMemoryMb(parseMemory(maxMemoryText, config.getMaxMemoryMb()));
-        minMemoryText.setText(String.valueOf(config.getMinMemoryMb()));
-        maxMemoryText.setText(String.valueOf(config.getMaxMemoryMb()));
-    }
-
-    private static int parseMemory(JTextField field, int fallback) {
-        try {
-            return Integer.parseInt(field.getText().trim());
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
-    }
-
     /** 启动前把界面上的设置统一落盘，下次打开时恢复。 */
     private void persistSettings() {
-        saveMemoryToConfig();
         config.setOfflineUsername(offlineNameText.getText().trim());
-        JavaEntry javaEntry = (JavaEntry) javaPathCombo.getSelectedItem();
-        if (javaEntry != null) {
-            // 空路径也要存，不然切回自动还留着旧 Java
-            config.setJavaPath(javaEntry.path());
-        }
         VersionManager.InstalledVersion selected =
                 (VersionManager.InstalledVersion) gameVersionCombo.getSelectedItem();
         if (selected != null) {
@@ -1381,23 +1130,19 @@ public class LauncherPanel extends JPanel {
             return;
         }
 
-        JavaEntry javaEntry = (JavaEntry) javaPathCombo.getSelectedItem();
-        if (javaEntry == null) {
-            javaEntry = new JavaEntry("", 0, "自动选择");
-        }
-        if (!javaEntry.automatic() && !JavaUtil.isUsableJava(javaEntry.path())) {
-            addLog("配置的 Java 已失效: " + javaEntry.path());
-            int choice = JOptionPane.showConfirmDialog(this,
-                    "配置的 Java 路径已失效：\n" + javaEntry.path()
-                            + "\n\n是否自动下载一个可用的 Java？",
-                    "Java 不可用", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (choice == JOptionPane.YES_OPTION) {
-                openJavaDownload(guessRequiredJava());
-            }
+        // Java 路径统一从设置里读
+        String javaPath = config.getJavaPath();
+        int javaMajor = detectJavaMajor(javaPath);
+        if (!javaPath.isBlank() && !JavaUtil.isUsableJava(javaPath)) {
+            addLog("配置的 Java 已失效: " + javaPath);
+            JOptionPane.showMessageDialog(this,
+                    "设置里配置的 Java 路径已失效：\n" + javaPath
+                            + "\n\n请到「设置 → 通用 → Java 设置」重新选择。",
+                    "Java 不可用", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
-        if (!validateVersionCompatibility(version, javaEntry)) {
+        if (!validateVersionCompatibility(version, javaMajor)) {
             addLog("用户取消启动");
             return;
         }
@@ -1454,7 +1199,8 @@ public class LauncherPanel extends JPanel {
         addLog("========== 开始启动游戏 ==========");
         addLog("版本: " + version.displayName());
         addLog("加载器: " + loader.displayName());
-        addLog("Java: " + (javaEntry.automatic() ? "自动选择" : javaEntry.path()));
+        String configuredJava = config.getJavaPath();
+        addLog("Java: " + (configuredJava.isBlank() ? "自动选择" : configuredJava));
         addLog("内存: " + minMemory + "MB - " + maxMemory + "MB");
         Path launchDir = config.resolveLaunchGameDir(version.id);
         lastLaunchDir = launchDir;
@@ -1475,7 +1221,7 @@ public class LauncherPanel extends JPanel {
         LaunchOptions options = LaunchOptions.fromConfig(config);
         options.versionId = version.id;
         options.gameDirectory = launchDir;
-        options.javaPath = javaEntry.path();
+        options.javaPath = config.getJavaPath();
         options.minMemoryMb = minMemory;
         options.maxMemoryMb = maxMemory;
         options.repairBeforeLaunch = true;
@@ -1563,7 +1309,8 @@ public class LauncherPanel extends JPanel {
                             "缺少 Java 运行时",
                             JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
                     if (choice == JOptionPane.YES_OPTION) {
-                        openJavaDownload(javaError.requiredMajor());
+                        // Java 下载已挪到设置页，这里跳过去
+                        navigateToSettings();
                     }
                 });
             } catch (Exception e) {
@@ -1573,6 +1320,13 @@ public class LauncherPanel extends JPanel {
                 });
             }
         }, "kkmcl-launch").start();
+    }
+
+    /** 跳到「设置」页：Java / 内存现在都在那边 */
+    private void navigateToSettings() {
+        if (pageNavigator != null) {
+            pageNavigator.accept("settings");
+        }
     }
 
     private void resetLaunchUi() {
@@ -1619,9 +1373,11 @@ public class LauncherPanel extends JPanel {
             return true;
         }
 
+        /** 内容比视口短时撑满视口，登录卡片才能真正占满高度 */
         @Override
         public boolean getScrollableTracksViewportHeight() {
-            return false;
+            Container parent = getParent();
+            return parent != null && parent.getHeight() > getPreferredSize().height;
         }
     }
 }

@@ -760,6 +760,7 @@ public final class GameLauncher {
             case FABRIC -> "net.fabricmc.loader.impl.launch.knot.KnotClient";
             case QUILT -> "org.quiltmc.loader.impl.launch.knot.KnotClient";
             case FORGE, NEOFORGE -> "cpw.mods.bootstraplauncher.BootstrapLauncher";
+            case OPTIFINE -> "net.minecraft.launchwrapper.Launch";
             case VANILLA -> "net.minecraft.client.main.Main";
         };
     }

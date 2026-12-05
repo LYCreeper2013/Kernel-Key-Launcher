@@ -2,10 +2,13 @@ package cn.lycreeper.ui.panels;
 
 import cn.lycreeper.core.LauncherConfig;
 import cn.lycreeper.core.LauncherPaths;
+import cn.lycreeper.core.Async;
 import cn.lycreeper.ui.BackgroundPainter;
 import cn.lycreeper.ui.UiKit;
 import cn.lycreeper.ui.VersionEvents;
+import cn.lycreeper.ui.dialogs.JavaDownloadDialog;
 import cn.lycreeper.util.BackgroundMusicPlayer;
+import cn.lycreeper.util.JavaUtil;
 import cn.lycreeper.util.KernelAssets;
 
 import javax.swing.*;
@@ -20,6 +23,30 @@ public class SettingsPanel extends JPanel {
     private final LauncherConfig config = LauncherConfig.get();
 
     // ---- 通用页 ----
+
+    /** Java 下拉框里的一项；path 为空表示自动选择 */
+    private record JavaEntry(String path, int version, String type) {
+        boolean automatic() {
+            return path == null || path.isBlank();
+        }
+
+        @Override
+        public String toString() {
+            if (automatic()) {
+                return "自动选择（推荐）";
+            }
+            if (version > 0) {
+                return "Java " + version + "（" + type + "）· " + path;
+            }
+            return path;
+        }
+    }
+
+    private final JComboBox<JavaEntry> javaCombo = new JComboBox<>();
+    private final JLabel javaHintLabel = new JLabel(" ");
+    private JTextField minMemoryField;
+    private JTextField maxMemoryField;
+
     private final JTextField gameDirField = new JTextField(28);
     private final JCheckBox versionIsolationBox =
             new JCheckBox("版本隔离（每个版本独立保存 mods、存档和配置）");
@@ -121,6 +148,10 @@ public class SettingsPanel extends JPanel {
         content.add(Box.createVerticalStrut(UiKit.GAP_MD));
 
         addCard(content, createGameDirCard());
+        content.add(Box.createVerticalStrut(UiKit.GAP_MD));
+        addCard(content, createJavaCard());
+        content.add(Box.createVerticalStrut(UiKit.GAP_MD));
+        addCard(content, createMemoryCard());
         content.add(Box.createVerticalStrut(UiKit.GAP_MD));
         addCard(content, createDownloadCard());
         content.add(Box.createVerticalStrut(UiKit.GAP_MD));
@@ -230,6 +261,243 @@ public class SettingsPanel extends JPanel {
         card.add(UiKit.styleCheckBox(versionIsolationBox));
         card.add(hintLabel("开启后游戏目录为 versions/<版本名>，已有存档和 mods 不会自动迁移"));
         return card;
+    }
+
+    /**
+     * Java 设置卡片：从启动页搬过来。
+     *
+     * <p>下拉框列出本机探测到的 Java，第一项「自动选择」表示交给启动引擎挑。
+     * 手动选择的路径与自动下载的 JRE 都写回配置。</p>
+     */
+    private JPanel createJavaCard() {
+        JPanel card = UiKit.card("Java 设置");
+
+        javaCombo.setPreferredSize(new Dimension(360, UiKit.CONTROL_HEIGHT));
+        UiKit.styleComboBox(javaCombo);
+        javaCombo.setToolTipText("启动游戏使用的 Java；选「自动选择」由启动器按版本要求挑选");
+        javaCombo.addActionListener(e -> {
+            if (loadingControls) {
+                return;
+            }
+            JavaEntry entry = (JavaEntry) javaCombo.getSelectedItem();
+            if (entry != null) {
+                config.setJavaPath(entry.path);
+                if (persist()) {
+                    VersionEvents.fireSettingsChanged();
+                }
+                updateJavaHint();
+            }
+        });
+
+        JButton browse = UiKit.smallSecondaryButton("浏览…");
+        browse.setToolTipText("手动指定 java 可执行文件");
+        browse.addActionListener(e -> browseJavaPath());
+
+        JButton download = UiKit.smallButton("下载 Java…", UiKit.PRIMARY);
+        download.setToolTipText("本机没有合适的 Java 时，下载一个 Temurin JRE");
+        download.addActionListener(e -> downloadJava());
+
+        JButton refresh = UiKit.smallSecondaryButton("刷新");
+        refresh.setToolTipText("重新扫描本机的 Java");
+        refresh.addActionListener(e -> {
+            JavaUtil.invalidateCache();
+            reloadJavaCombo();
+            saveAndNotify("已重新扫描 Java");
+        });
+
+        card.add(UiKit.settingRow("Java 路径", javaCombo, browse, download, refresh));
+
+        card.add(Box.createVerticalStrut(UiKit.GAP_XS));
+        javaHintLabel.setFont(UiKit.TINY_FONT);
+        javaHintLabel.setForeground(UiKit.MUTED);
+        javaHintLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.add(javaHintLabel);
+
+        reloadJavaCombo();
+        return card;
+    }
+
+    /** 重建 Java 下拉框内容 */
+    private void reloadJavaCombo() {
+        loadingControls = true;
+        try {
+            javaCombo.removeAllItems();
+            javaCombo.addItem(new JavaEntry("", 0, "自动选择（推荐）"));
+
+            String saved = config.getJavaPath();
+            boolean matched = saved.isBlank();
+            try {
+                for (JavaUtil.JavaInfo info : JavaUtil.findJavaInstallationsCached()) {
+                    JavaEntry entry = new JavaEntry(info.path, info.version, info.type);
+                    javaCombo.addItem(entry);
+                    if (!saved.isBlank() && info.path.equalsIgnoreCase(saved)) {
+                        javaCombo.setSelectedItem(entry);
+                        matched = true;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // 扫描失败不影响手动指定
+            }
+
+            if (!matched) {
+                // 配置里的路径不在扫描结果里，作为自定义项列出来
+                JavaEntry custom = new JavaEntry(saved, 0, "自定义");
+                javaCombo.insertItemAt(custom, 1);
+                javaCombo.setSelectedItem(custom);
+            } else if (saved.isBlank()) {
+                javaCombo.setSelectedIndex(0);
+            }
+        } finally {
+            loadingControls = false;
+        }
+        updateJavaHint();
+    }
+
+    /** 刷新 Java 提示文字 */
+    private void updateJavaHint() {
+        JavaEntry entry = (JavaEntry) javaCombo.getSelectedItem();
+        if (entry == null || entry.path.isBlank()) {
+            javaHintLabel.setText("自动选择：启动时按所选版本的要求挑一个合适的 Java");
+            return;
+        }
+        javaHintLabel.setText(entry.version > 0
+                ? "当前：Java " + entry.version + "（" + entry.type + "）　" + entry.path
+                : "当前：" + entry.path + "（版本未知，启动时由引擎校验）");
+    }
+
+    /** 手动挑 java 可执行文件 */
+    private void browseJavaPath() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("选择 java 可执行文件");
+        chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        String path = chooser.getSelectedFile().getAbsolutePath();
+        if (!JavaUtil.isUsableJava(path)) {
+            JOptionPane.showMessageDialog(this,
+                    "请选择 java（或 java.exe）可执行文件",
+                    "不是有效的 Java", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        Async.supplyThen(() -> JavaUtil.findJavaInstallations().stream()
+                        .filter(info -> info.path.equalsIgnoreCase(path))
+                        .findFirst().orElse(null),
+                info -> {
+                    JavaEntry entry = info == null
+                            ? new JavaEntry(path, 0, "自定义")
+                            : new JavaEntry(info.path, info.version, info.type);
+                    config.setJavaPath(path);
+                    reloadJavaCombo();
+                    saveAndNotify("已选择 " + entry);
+                },
+                error -> saveAndNotify("检测 Java 失败: " + error.getMessage()));
+    }
+
+    /** 下载一个 Temurin JRE 并自动选中 */
+    private void downloadJava() {
+        int required = 21;
+        try {
+            LauncherConfig cfg = LauncherConfig.get();
+            if (cfg.getLastVersion() != null && !cfg.getLastVersion().isBlank()) {
+                required = new cn.lycreeper.version.VersionResolver(cfg.resolveGameDir())
+                        .resolve(cfg.getLastVersion()).requiredJavaMajor();
+            }
+        } catch (Exception ignored) {
+            // 读不到版本 JSON 就用通用值
+        }
+
+        final int major = required;
+        new JavaDownloadDialog(SwingUtilities.getWindowAncestor(this), major, (path, version) -> {
+            config.setJavaPath(path);
+            reloadJavaCombo();
+            saveAndNotify("已下载并选择 Java " + version);
+        }).setVisible(true);
+    }
+
+    /** 内存设置卡片：最小 / 最大内存 + 常用预设 */
+    private JPanel createMemoryCard() {
+        JPanel card = UiKit.card("内存设置");
+
+        minMemoryField = new JTextField(String.valueOf(config.getMinMemoryMb()), 5);
+        maxMemoryField = new JTextField(String.valueOf(config.getMaxMemoryMb()), 5);
+        for (JTextField field : new JTextField[]{minMemoryField, maxMemoryField}) {
+            UiKit.styleTextField(field);
+            field.setHorizontalAlignment(JTextField.RIGHT);
+            field.setPreferredSize(new Dimension(72, UiKit.CONTROL_HEIGHT));
+            field.addFocusListener(new java.awt.event.FocusAdapter() {
+                @Override
+                public void focusLost(java.awt.event.FocusEvent e) {
+                    saveMemory();
+                }
+            });
+        }
+
+        JLabel mb1 = new JLabel("MB");
+        mb1.setFont(UiKit.SMALL_FONT);
+        mb1.setForeground(UiKit.MUTED);
+        JLabel mb2 = new JLabel("MB");
+        mb2.setFont(UiKit.SMALL_FONT);
+        mb2.setForeground(UiKit.MUTED);
+
+        JLabel dash = new JLabel("—");
+        dash.setFont(UiKit.LABEL_FONT);
+        dash.setForeground(UiKit.MUTED);
+
+        card.add(UiKit.settingRow("内存", minMemoryField, mb1, dash, maxMemoryField, mb2));
+
+        card.add(Box.createVerticalStrut(UiKit.GAP_MD));
+
+        JPanel presetRow = rowPanel();
+        JLabel presetLabel = new JLabel("预设");
+        presetLabel.setFont(UiKit.LABEL_FONT);
+        presetLabel.setForeground(UiKit.TEXT_SECONDARY);
+        presetLabel.setPreferredSize(new Dimension(96, UiKit.CONTROL_HEIGHT));
+        presetRow.add(presetLabel);
+
+        for (int[] preset : new int[][]{{1024, 2048}, {2048, 4096}, {4096, 8192}, {8192, 16384}}) {
+            String label = (preset[1] / 1024) + " GB";
+            JButton button = UiKit.chipButton(label);
+            button.setToolTipText("最大内存设为 " + preset[1] + " MB");
+            int max = preset[1];
+            int min = preset[0];
+            button.addActionListener(e -> {
+                maxMemoryField.setText(String.valueOf(max));
+                // 最小内存不超过最大的一半，避免一启动就占满
+                minMemoryField.setText(String.valueOf(Math.min(min, max / 2)));
+                saveMemory();
+                saveAndNotify("内存已设为 " + Math.min(min, max / 2) + " ~ " + max + " MB");
+            });
+            presetRow.add(button);
+        }
+
+        card.add(presetRow);
+        card.add(Box.createVerticalStrut(UiKit.GAP_XS));
+        card.add(hintLabel("最小内存建议 1~2 GB，最大内存不要超过物理内存的一半"));
+
+        return card;
+    }
+
+    /** 把两个内存输入框写回配置（非法输入回填实际生效值） */
+    private void saveMemory() {
+        config.setMinMemoryMb(parseMemory(minMemoryField, config.getMinMemoryMb()));
+        config.setMaxMemoryMb(parseMemory(maxMemoryField, config.getMaxMemoryMb()));
+        minMemoryField.setText(String.valueOf(config.getMinMemoryMb()));
+        maxMemoryField.setText(String.valueOf(config.getMaxMemoryMb()));
+        if (persist()) {
+            VersionEvents.fireSettingsChanged();
+        }
+    }
+
+    private static int parseMemory(JTextField field, int fallback) {
+        if (field == null) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(field.getText().trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private JPanel createDownloadCard() {

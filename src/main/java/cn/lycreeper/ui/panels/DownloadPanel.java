@@ -65,6 +65,7 @@ import cn.lycreeper.core.LauncherPaths;
 import cn.lycreeper.ui.UiKit;
 import cn.lycreeper.ui.VersionEvents;
 import cn.lycreeper.ui.dialogs.InstallGameDialog;
+import cn.lycreeper.ui.dialogs.OptiFineDialog;
 import cn.lycreeper.ui.dialogs.ModDownloadDialog;
 import cn.lycreeper.util.MinekuaiService;
 import cn.lycreeper.util.ModpackService;
@@ -663,8 +664,14 @@ public class DownloadPanel extends JPanel {
             loadMinecraftVersions();
         });
 
+        JButton optiFineButton = UiKit.smallButton("安装 OptiFine", UiKit.PRIMARY);
+        optiFineButton.setToolTipText(
+                "为原版或 Forge 版本安装高清修复；Fabric / Quilt / NeoForge 会自动判为不兼容");
+        optiFineButton.addActionListener(e -> openOptiFineDialog());
+
         right.add(onlyInstalledBox);
         right.add(reloadButton);
+        right.add(optiFineButton);
         bar.add(right, BorderLayout.EAST);
 
         return bar;
@@ -927,6 +934,15 @@ public class DownloadPanel extends JPanel {
         otherVersionList.clearSelection();
 
         openInstallDialog(selectedEntry);
+    }
+
+    /** 打开 OptiFine 安装对话框 */
+    private void openOptiFineDialog() {
+        Window window = SwingUtilities.getWindowAncestor(this);
+        addLog("打开 OptiFine 安装对话框");
+        OptiFineDialog dialog = new OptiFineDialog(window, gameDir);
+        dialog.setVisible(true);
+        addLog("OptiFine 安装对话框已关闭");
     }
 
     /** 打开安装对话框：选择原版或加载器（Fabric/Quilt/Forge/NeoForge）并安装。 */

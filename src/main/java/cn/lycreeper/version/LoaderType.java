@@ -12,7 +12,9 @@ public enum LoaderType {
     FABRIC("fabric", "Fabric", false),
     QUILT("quilt", "Quilt", false),
     FORGE("forge", "Forge", true),
-    NEOFORGE("neoforge", "NeoForge", true);
+    NEOFORGE("neoforge", "NeoForge", true),
+    /** OptiFine 不是真正的加载器，只是一个可以叠在原版 / Forge 上的补丁。 */
+    OPTIFINE("optifine", "OptiFine 高清修复", false);
 
     private final String id;
     private final String displayName;
@@ -39,6 +41,16 @@ public enum LoaderType {
 
     public boolean isModded() {
         return this != VANILLA;
+    }
+
+    /** 能不能作为「基础加载器」来安装游戏本体 */
+    public boolean isBaseLoader() {
+        return this != OPTIFINE;
+    }
+
+    /** OptiFine 只能叠在原版 / Forge 上 */
+    public boolean supportsOptiFine() {
+        return this == VANILLA || this == FORGE;
     }
 
     public static LoaderType fromId(String id) {
@@ -78,6 +90,10 @@ public enum LoaderType {
                     continue;
                 }
                 String lower = library.toLowerCase(Locale.ROOT);
+                // OptiFine 优先认：它的 launchwrapper 版本也带 fabric 风格的库
+                if (lower.startsWith("optifine:") || lower.contains("optifine:")) {
+                    return OPTIFINE;
+                }
                 if (lower.contains("quilt-loader")) {
                     return QUILT;
                 }
@@ -91,6 +107,9 @@ public enum LoaderType {
             }
         }
 
+        if (main.contains("launchwrapper") || main.contains("optifine")) {
+            return OPTIFINE;
+        }
         if (main.contains("quilt")) {
             return QUILT;
         }
@@ -108,6 +127,9 @@ public enum LoaderType {
             }
             if (lower.contains("quilt")) {
                 return QUILT;
+            }
+            if (lower.contains("optifine")) {
+                return OPTIFINE;
             }
             if (lower.contains("fabric")) {
                 return FABRIC;

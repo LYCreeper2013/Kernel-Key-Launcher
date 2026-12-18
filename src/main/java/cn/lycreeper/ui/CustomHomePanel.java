@@ -448,17 +448,18 @@ public final class CustomHomePanel extends JPanel {
         JLabel label = new JLabel();
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
         label.setMaximumSize(new Dimension(size, size));
-        BufferedImage fallback = HeadService.getDefaultSteveHead(size);
+        // 头像多取一倍源图，再由 UiKit 按屏幕缩放现算，高分屏下不发虚
+        int fetchSize = Math.max(size * 2, 64);
+        BufferedImage fallback = HeadService.getDefaultSteveHead(fetchSize);
         if (fallback != null) {
-            label.setIcon(new ImageIcon(fallback));
+            label.setIcon(UiKit.hidpiIcon(fallback, size, size));
         }
         if (uuid != null && !uuid.isBlank()) {
             final String who = uuid.trim();
-            HeadService.getHeadFrontAsync(who, size, overlay).thenAccept(head ->
+            HeadService.getHeadFrontAsync(who, fetchSize, overlay).thenAccept(head ->
                     SwingUtilities.invokeLater(() -> {
                         if (head != null) {
-                            label.setIcon(new ImageIcon(head.getScaledInstance(
-                                    size, size, Image.SCALE_SMOOTH)));
+                            label.setIcon(UiKit.hidpiIcon(head, size, size));
                         }
                     }));
         }
@@ -762,9 +763,9 @@ public final class CustomHomePanel extends JPanel {
     }
 
     private static JComponent imageLabel(BufferedImage source, int width, int height) {
-        Image scaled = source.getScaledInstance(Math.max(1, width), Math.max(1, height),
-                Image.SCALE_SMOOTH);
-        JLabel label = new JLabel(new ImageIcon(scaled));
+        // 交给 UiKit 做多分辨率缩略图：高分屏绘制时会重新按设备像素取样
+        ImageIcon icon = UiKit.hidpiIcon(source, Math.max(1, width), Math.max(1, height));
+        JLabel label = new JLabel(icon);
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
         label.setMaximumSize(new Dimension(Math.max(1, width), Math.max(1, height)));
         return label;

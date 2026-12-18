@@ -237,7 +237,7 @@ public class ModDownloadDialog extends JDialog {
         list.setCellRenderer(new VersionListCellRenderer());
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setBackground(UiKit.CARD_BG);
-        list.setFixedCellHeight(30);
+        list.setFixedCellHeight(34);
         list.setSelectionBackground(UiKit.PRIMARY_PALE);
         list.setSelectionForeground(UiKit.PRIMARY_DARK);
         list.addListSelectionListener(e -> {
@@ -682,7 +682,7 @@ public class ModDownloadDialog extends JDialog {
             setOpaque(true);
             setBorder(new EmptyBorder(4, 10, 4, 12));
 
-            iconLabel.setPreferredSize(new Dimension(20, 22));
+            iconLabel.setPreferredSize(new Dimension(28, 26));
             iconLabel.setHorizontalAlignment(SwingConstants.CENTER);
 
             versionLabel.setFont(UiKit.LABEL_FONT);
@@ -712,7 +712,7 @@ public class ModDownloadDialog extends JDialog {
                 return this;
             }
 
-            iconLabel.setIcon(UiKit.versionIcon(badgeOf(value.versionType), 16));
+            iconLabel.setIcon(UiKit.versionIcon(badgeOf(value.versionType), 24));
             versionLabel.setText(value.versionNumber);
 
             String loaders = value.loaders == null || value.loaders.isEmpty()

@@ -761,7 +761,7 @@ public class DownloadPanel extends JPanel {
             setOpaque(true);
             setBorder(new EmptyBorder(3, 8, 3, 10));
             nameLabel.setFont(LABEL_FONT);
-            iconLabel.setPreferredSize(new Dimension(22, UiKit.ROW_HEIGHT - 6));
+            iconLabel.setPreferredSize(new Dimension(30, UiKit.ROW_HEIGHT - 6));
             iconLabel.setHorizontalAlignment(SwingConstants.CENTER);
 
             JPanel left = new JPanel(new BorderLayout(6, 0));
@@ -783,7 +783,7 @@ public class DownloadPanel extends JPanel {
 
             // 正式版 / 预览版 / Alpha / Beta 各用对应小图标
             UiKit.VersionBadge type = badgeOf(value);
-            iconLabel.setIcon(UiKit.versionIcon(type, 18));
+            iconLabel.setIcon(UiKit.versionIcon(type, 26));
             iconLabel.setToolTipText(type == null ? null : type.label);
 
             badge.setVisible(installedIds.contains(value));
@@ -1808,7 +1808,7 @@ public class DownloadPanel extends JPanel {
         versionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         versionList.setFont(LABEL_FONT);
         versionList.setBackground(UiKit.CARD_BG);
-        versionList.setFixedCellHeight(30);
+        versionList.setFixedCellHeight(34);
         versionList.setSelectionBackground(UiKit.PRIMARY_PALE);
         versionList.setSelectionForeground(UiKit.PRIMARY_DARK);
         versionList.setCellRenderer(new VersionRowRenderer<ModpackVersion>() {
@@ -2395,7 +2395,7 @@ public class DownloadPanel extends JPanel {
         versionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         versionList.setFont(LABEL_FONT);
         versionList.setBackground(UiKit.CARD_BG);
-        versionList.setFixedCellHeight(30);
+        versionList.setFixedCellHeight(34);
         versionList.setSelectionBackground(UiKit.PRIMARY_PALE);
         versionList.setSelectionForeground(UiKit.PRIMARY_DARK);
         versionList.setCellRenderer(new VersionRowRenderer<ModrinthService.ModVersion>() {
@@ -2597,7 +2597,7 @@ public class DownloadPanel extends JPanel {
             setOpaque(true);
             setBorder(new EmptyBorder(4, 10, 4, 12));
 
-            iconLabel.setPreferredSize(new Dimension(20, 22));
+            iconLabel.setPreferredSize(new Dimension(28, 26));
             iconLabel.setHorizontalAlignment(SwingConstants.CENTER);
             versionLabel.setFont(UiKit.LABEL_FONT);
             metaLabel.setFont(UiKit.SMALL_FONT);
@@ -2632,7 +2632,7 @@ public class DownloadPanel extends JPanel {
                 return this;
             }
 
-            iconLabel.setIcon(UiKit.versionIcon(badgeOf(value), 16));
+            iconLabel.setIcon(UiKit.versionIcon(badgeOf(value), 24));
             versionLabel.setText(versionOf(value));
             metaLabel.setText(metaOf(value));
             return this;

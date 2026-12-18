@@ -527,10 +527,13 @@ public class LauncherPanel extends JPanel {
         showFallbackAvatar();
 
         // 源图取 128，缩到 104 时边缘更干净
-        HeadService.getHeadFrontAsync(account.uuid, 128, true)
+        HeadService.getHeadFrontAsync(account.uuid, 256, true)
                 .thenAccept(head -> SwingUtilities.invokeLater(() -> {
                     if (head != null) {
-                        microsoftAvatarLabel.setIcon(new ImageIcon(head));
+                        // 128 的源图按 104 逻辑尺寸展示，交给多分辨率图标
+                        // 在高 DPI 下按设备像素重新取样，避免被二次放大发虚
+                        microsoftAvatarLabel.setIcon(
+                                UiKit.hidpiIcon(head, AVATAR_SIZE, AVATAR_SIZE));
                         microsoftAvatarLabel.setText("");
                     } else {
                         showFallbackAvatar();

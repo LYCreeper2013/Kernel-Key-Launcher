@@ -18,7 +18,10 @@ import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.*;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.AbstractMultiResolutionImage;
 import java.awt.image.BufferedImage;
+import java.util.List;
+import java.util.Map;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -2605,14 +2608,7 @@ public final class UiKit {
                     (double) maxHeight / source.getHeight());
             int width = Math.max(1, (int) Math.round(source.getWidth() * scale));
             int height = Math.max(1, (int) Math.round(source.getHeight() * scale));
-            BufferedImage scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g2 = scaled.createGraphics();
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            g2.drawImage(source, 0, 0, width, height, null);
-            g2.dispose();
-            return new ImageIcon(scaled);
+            return iconFor(source, width, height, 0);
         } catch (IOException | RuntimeException e) {
             return null;
         }
@@ -2639,20 +2635,107 @@ public final class UiKit {
     }
 
     private static ImageIcon scaleIcon(BufferedImage source, int size, int arc) {
-        if (source == null || size <= 0) {
+        return iconFor(source, size, size, arc);
+    }
+
+    /**
+     * 由任意源图生成可按显示缩放自动取高分辨率版本的图标。
+     *
+     * <p>返回图标的逻辑尺寸是 width×height。Windows 125% / 150% 缩放下
+     * Java2D 会向它索要对应设备像素的版本，这里直接用源图重画，
+     * 不会再把逻辑尺寸的小位图拉大发糊。</p>
+     */
+    public static ImageIcon hidpiIcon(BufferedImage source, int width, int height) {
+        return iconFor(source, width, height, 0);
+    }
+
+    private static ImageIcon iconFor(BufferedImage source, int width, int height, int arc) {
+        if (source == null || width <= 0 || height <= 0) {
             return null;
         }
-        BufferedImage scaled = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        return new ImageIcon((Image) new ScaledMultiResolutionIcon(source, width, height, arc));
+    }
+
+    /**
+     * 按目标尺寸缩放源图。
+     *
+     * <p>大幅缩小时逐级减半再落到目标尺寸，避免一次性双线性缩小产生锯齿；
+     * 最后一步用双三次插值。arc &gt; 0 时做圆角裁切。</p>
+     */
+    private static BufferedImage resizeImage(BufferedImage source, int width, int height, int arc) {
+        BufferedImage current = source;
+        while (current.getWidth() / 2 >= width && current.getHeight() / 2 >= height) {
+            int stepW = Math.max(width, current.getWidth() / 2);
+            int stepH = Math.max(height, current.getHeight() / 2);
+            BufferedImage next = new BufferedImage(stepW, stepH, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g2 = next.createGraphics();
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            g2.drawImage(current, 0, 0, stepW, stepH, null);
+            g2.dispose();
+            current = next;
+        }
+
+        BufferedImage scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g2 = scaled.createGraphics();
         g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                RenderingHints.VALUE_INTERPOLATION_BICUBIC);
         g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         if (arc > 0) {
-            g2.setClip(new RoundRectangle2D.Float(0, 0, size, size, arc, arc));
+            g2.setClip(new RoundRectangle2D.Float(0, 0, width, height, arc, arc));
         }
-        g2.drawImage(source, 0, 0, size, size, null);
+        g2.drawImage(current, 0, 0, width, height, null);
         g2.dispose();
-        return new ImageIcon(scaled);
+        return scaled;
+    }
+
+    /**
+     * 带多分辨率版本的小图标。
+     *
+     * <p>基础位图是逻辑尺寸；高 DPI 下 Java2D 通过
+     * {@link #getResolutionVariant(double, double)} 索取放大的版本，
+     * 此时直接从原始源图按需要的像素尺寸重新绘制。</p>
+     */
+    private static final class ScaledMultiResolutionIcon extends AbstractMultiResolutionImage {
+
+        private final BufferedImage source;
+        private final int width;
+        private final int height;
+        private final int arc;
+        private final BufferedImage base;
+        private final Map<Long, Image> variants = new java.util.concurrent.ConcurrentHashMap<>();
+
+        private ScaledMultiResolutionIcon(BufferedImage source, int width, int height, int arc) {
+            this.source = source;
+            this.width = width;
+            this.height = height;
+            this.arc = arc;
+            this.base = resizeImage(source, width, height, arc);
+        }
+
+        @Override
+        protected Image getBaseImage() {
+            return base;
+        }
+
+        @Override
+        public Image getResolutionVariant(double destWidth, double destHeight) {
+            int w = Math.max(1, (int) Math.round(destWidth));
+            int h = Math.max(1, (int) Math.round(destHeight));
+            if (w == width && h == height) {
+                return base;
+            }
+            long key = ((long) w << 32) | (h & 0xFFFFFFFFL);
+            return variants.computeIfAbsent(key, k -> resizeImage(source, w, h,
+                    arc <= 0 ? 0 : Math.max(1, (int) Math.round(arc * (double) w / width))));
+        }
+
+        @Override
+        public List<Image> getResolutionVariants() {
+            return List.of(base);
+        }
     }
 
     /** 带浅色胶囊背景的小标签。 */

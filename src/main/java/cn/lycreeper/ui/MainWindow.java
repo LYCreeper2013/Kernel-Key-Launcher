@@ -144,9 +144,13 @@ public class MainWindow extends JFrame {
 
         // 设置窗口图标（如果找不到就忽略）
         try {
-            ImageIcon icon = new ImageIcon(getClass().getResource("/KKMCL.ico"));
-            if (icon.getImage() != null) {
-                setIconImage(icon.getImage());
+            java.net.URL iconUrl = getClass().getResource("/KKMCL.ico");
+            if (iconUrl != null) {
+                java.awt.image.BufferedImage iconImg = javax.imageio.ImageIO.read(iconUrl);
+                if (iconImg != null) {
+                    // 窗口图标交给多分辨率图标承载，任务栏/标题栏缩放时不会糊
+                    setIconImage(UiKit.hidpiIcon(iconImg, 48, 48).getImage());
+                }
             }
         } catch (Exception e) {
             // 忽略

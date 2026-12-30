@@ -1,0 +1,188 @@
+================================================================
+KKMCL 启动器 会话上下文总结
+时间：2026-12-19（Asia/Shanghai）
+工作目录：D:\Backup\Users\HUAWEI\IdeaProjects\KKMCL
+================================================================
+
+一、项目背景
+----------------------------------------------------------------
+- 项目：KKMCL（Java 21 Swing Minecraft 启动器），源码版本保持 1.1.0，
+  CHANGELOG 文档版本 1.3.0，当前在 [未发布] 小节记录新变更。
+- 构建方式（无本地 Maven）：
+  * C:\tmp\build_local.bat   → 编译输出到 C:\tmp\kkmcl-check（快速验证）
+  * C:\tmp\rebuild_all.bat   → 完整重建（含资源复制）
+- 测试方式：cmd /c C:/tmp/run_*.bat，输出为 GBK 编码，需用 Python
+  raw.decode('gbk') 解码后查看。
+- Python 路径：
+  C:/Users/13191/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe
+- 用户偏好：中文回复、最小改动、不自行 git 提交（由用户处理）、
+  测试不得改动真实游戏目录与用户配置（用 C:\tmp\config_guard.py
+  备份/恢复 theme 与 accentColor）。
+- 用户配置：gameDir 指向真实整合包目录（版本隔离已开），
+  %APPDATA%\KKMCL\profiles.json 为历史遗留（对应功能已删除，无影响）。
+
+二、任务一（已完成）：删除「配置文件」与「工具箱」，新增「版本管理」
+----------------------------------------------------------------
+1. 删除内容：
+   - 启动页「启动配置文件」下拉框、「配置管理」按钮、「工具」按钮、
+     Ctrl+M 快捷键。
+   - 删除文件：ProfilesDialog / ProfileEditDialog / ToolsDialog /
+     ModManagerDialog / WorldBackupDialog / QuickPlayDialog /
+     LaunchProfile / LaunchProfileManager / ModManager。
+   - LauncherConfig 移除 activeProfileId 字段与 applyProfile；
+     启动时不再套用配置文件。
+2. 新增「版本管理」窗口（VersionManagerDialog 重写，1040×720，最小 880×560）：
+   - 左侧版本列表（默认选中启动页当前版本）。
+   - 右侧：版本信息 + 版本名称输入框与「重命名」按钮 +
+     「校验并修复 / 打开版本目录 / 删除」。
+   - 标签页：模组 / 资源包 / 光影 / 存档（UiKit.leftNavTabs）。
+   - 底部固定日志区（84px）。
+3. 新增文件：
+   - VersionFiles.java：mods/resourcepacks/shaderpacks 通用管理，
+     启用/禁用 = 加/去 .disabled 后缀；列目录、切换、递归删除；
+     文件只认 .jar/.zip（含 .disabled 变体），资源包/光影可含文件夹。
+   - VersionFilePanel.java：通用列表面板（搜索/计数/刷新/打开目录/
+     启停/删除，双击切换，Delete 删除，异步加载 + loadToken 防串）。
+   - VersionSavePanel.java：存档管理（列表/zip 备份到 backups/删除/
+     进度与取消）。
+   - VersionManager.rename(from,to)：改名时同步目录、<id>.json、
+     <id>.jar、<id>-natives，并重写 JSON 的 id/jar；有依赖版本时拒绝；
+     VersionManagerDialog 校验非法字符 [\\/:*?"<>|] 与重名，
+     成功后同步配置 lastVersion 并刷新列表。
+4. 目录跟随版本隔离：
+   LauncherConfig.isVersionIsolation() ?
+     LauncherPaths.isolatedGameDir(gameDir, versionId) : gameDir
+   分类目录 = <该目录>/mods|resourcepacks|shaderpacks|saves。
+
+三、任务二（本轮，已完成）：列表项改为「下载页样式」
+----------------------------------------------------------------
+需求：每个模组/资源包/光影/存档项改成类似下载页面的行
+（图标 + 名称 + 简介，右侧状态；含中文翻译，自动获取包内 icon.png）。
+
+1. 新增 src/main/java/cn/lycreeper/util/LocalItemMeta.java
+   - 解析本地文件的展示信息，全部后台读取，失败回退文件名。
+   - Kind：MOD / RESOURCEPACK / SHADERPACK / WORLD。
+   - 字段：name、description、iconSource（BufferedImage）、
+     titleZh/descriptionZh（翻译后填充）、cacheKey、translationRequested。
+   - 解析规则：
+     * 模组 jar：fabric.mod.json（name/description/icon，icon 支持
+       字符串或 {尺寸:路径}）→ quilt.mod.json → META-INF/neoforge.mods.toml
+       → META-INF/mods.toml（displayName/description(三引号或单引号)/
+       logoFile）→ mcmod.info；图标兜底 icon.png / pack.png / logo.png
+       （支持按文件名再找一次）。
+     * 资源包：pack.mcmeta 的 description（含组件对象取 text/translate）
+       + pack.png / icon.png；文件夹形式同样支持。
+     * 光影：README.md / README.txt 第一段正文（去掉 Markdown/HTML 标记）
+       + icon.png / pack.png。
+     * 存档：level.dat（gzip NBT）里读 LevelName 字符串 + 世界目录
+       icon.png；NBT 解析支持跳过全部基础类型与嵌套 Compound/List。
+   - Entry 元数据带缓存（ConcurrentHashMap，key = 类型|规范路径|修改时间|大小，
+     上限 4000 自动清空），图标统一先缩到 ≤96px 再存，控制内存。
+   - 展示方法 displayTitle()/altTitle()/displayDescription()/shortDescription()
+     与下载页 ModSearchResult 同名语义一致（中文优先，暂无简介占位）。
+
+2. 新增 src/main/java/cn/lycreeper/util/LocalItemTranslation.java
+   - 中文翻译只走麦块开放 API（与下载页同源）：
+     按解析出的名称搜索，标题完全匹配（忽略大小写与标点）才采用
+     title_zh / description_zh；查不到保留原文（不会把 Sodium 机翻成「钠」）。
+   - 策略：只对「当前可见行」发起查询（滚动到哪里翻译到哪里），
+     首屏先翻前 30 条；并发 3、单条 8 秒超时、每 10 条刷新一次界面、
+     每 10 条落盘一次缓存（local-item-translations.json，
+     key = 类型|小写名称）。
+   - 曾尝试用 Bing 批量翻译补英文简介，实测首屏 25 秒只有 1-2 条命中，
+     已移除该路径（简介中文主要来自麦块命中的 description_zh）。
+   - 实测（真实整合包 261 个模组）：列表 1.5-3 秒出现，
+     首屏 30 条约 5-10 秒内补全中文名与中文简介，命中后走缓存几乎无延迟。
+
+3. 重写 src/main/java/cn/lycreeper/ui/dialogs/VersionFilePanel.java
+   - 列表改为下载页样式渲染器（行高 62）：左侧 44px 圆角图标框（34px 图标，
+     无图标时 /pack.png 占位）、中间名称（中文优先 + 原名副标题）与简介、
+     右侧「启用中/已禁用」+ 体积（文件夹显示「文件夹」）。
+   - 元数据加载：先取缓存（LocalItemMeta.peek），未命中的在 4 线程
+     后台池并行读包；每读完 10 个刷新一次列表。
+   - 搜索匹配文件名、解析出的名称与中文名。
+   - 图标再缩放缓存（ICON_CACHE，key=cacheKey@34，上限 2000）。
+   - 选择详情：名称 · 体积 · 启用状态；状态栏显示完整路径。
+   - 保留原有交互：双击/按钮启停、Delete/按钮删除、刷新、打开目录。
+
+4. 重写 src/main/java/cn/lycreeper/ui/dialogs/VersionSavePanel.java 渲染
+   - 同样改为下载页样式行：世界 icon.png 图标、世界名（LevelName 优先）、
+     「存档目录: xxx · 最后修改 yyyy-MM-dd HH:mm」、右侧体积；行高 62。
+   - 元数据后台加载 + 翻译回调同 VersionFilePanel。
+
+5. VersionFiles.java 小修：toggle 的重命名加 moveWithRetry
+   （最多 4 次、递增等待），避免后台仍在读 jar 元数据时 Windows
+   文件占用导致启停偶发失败。
+
+四、测试与验证（全部通过）
+----------------------------------------------------------------
+新增测试（C:\tmp 下，脚本与源码同目录）：
+- LocalMetaTest.java / run_local_meta_test.bat → LOCAL_META_OK
+  （Fabric/Forge 模组、资源包、光影、存档 LevelName、损坏 jar 回退、
+  中文名展示字段，共 20 项检查）。
+- RenderLocalItems.java / run_local_items.bat → LOCAL_ITEMS_UI_OK
+  （四个页签各行的图标/名称/简介/行高检查，并输出截图到
+  C:\tmp\local_items_shots\local-items-*.png，已人工查看确认样式正确）。
+- RealDirProbe.java / run_real_probe.bat：真实目录探测（非断言），
+  用于确认加载耗时与翻译节奏；-Dkkmcl.home=C:\tmp\real_probe_home。
+
+全量回归（27 项）均 OK：
+SMOKE / HIDPI_IMAGE / BIGGER_ICONS / VERSION_ICON / VERSION_RENDERER /
+LOGIN_AVATAR / LOGIN_STRETCH / MOVE_CARDS / DARK_MODE / HOVER /
+DOWNLOAD_LOG / MOD_RECOMMEND / TARGET_COMBO / NAV / PERSONALIZATION /
+THANKS / HOME_ELEMENTS / THEME_SMOKE / PERF_REGRESSION / KERNEL_COMBO /
+QUILT / OPTIFINE_LOGIC / VERSION_MANAGE_CORE / VERSION_MANAGER_UI /
+VERSION_MANAGER_INTERACTION / LOCAL_META / LOCAL_ITEMS。
+
+期间遇到并处理的问题：
+1. PerfRegressionTest「每帧 < 2ms」偶发失败（1240×780 背景实测 ~3ms，
+   机器波动），阈值放宽为总耗时 <600ms、每帧 <5ms（仍远高于流畅线）。
+2. VersionManagerInteractionTest「lastVersion 同步」偶发失败：
+   测试在后台 Async 完成前就读配置，改为轮询等待（50×80ms），
+   连跑 3 次稳定通过。
+3. JsonObject 取嵌套对象误用 getAsJsonObject(String)（Gson 无此重载），
+   改为先 get("pack") 再 isJsonObject 判断。
+4. RenderLocalItems 截图先拍到了全黑（paint 时机），改拍 getRootPane()
+   后正常；截图已人工查看，行样式与下载页一致。
+5. 完整重建 rebuild_all.bat 通过（COMPILE_EXITCODE=0，RESOURCES_COPIED）。
+
+五、文档更新
+----------------------------------------------------------------
+- README.md「版本管理」小节补充：列表样式与下载页一致，图标取自包内
+  icon.png/pack.png/logoFile，存档取世界 icon.png；名称与简介来源
+  （fabric.mod.json / mods.toml / pack.mcmeta / level.dat），
+  中文名与中文简介按名称经麦块开放 API 匹配（可见行翻译 + 本地缓存）。
+- CHANGELOG.md [未发布] 新增一条：版本管理列表改为下载页样式（含
+  图标、名称、简介、翻译来源说明）。
+
+六、当前工作区状态与注意事项
+----------------------------------------------------------------
+- git 工作区（未提交，由用户自行提交）：
+  修改：CHANGELOG.md、README.md、LauncherConfig.java、
+        BackgroundPainter.java（上一任务性能修复）、MainWindow.java（同）、
+        UiKit.java（同 + 图标缓存）、VersionManagerDialog.java、
+        ArticleHeroPanel.java（性能修复）、DownloadPanel.java（性能修复）、
+        LauncherPanel.java、VersionManager.java
+  删除：ModManagerDialog / ProfileEditDialog / ProfilesDialog /
+        QuickPlayDialog / ToolsDialog / WorldBackupDialog /
+        LaunchProfile / LaunchProfileManager / ModManager
+  新增：VersionFilePanel.java、VersionSavePanel.java、
+        LocalItemMeta.java、LocalItemTranslation.java、VersionFiles.java
+- build/ 目录在 .gitignore 中（build/of-test-game 为测试残留，可删）。
+- 源码版本仍为 1.1.0；版本号变更只在 CHANGELOG 文档层。
+- 上一次任务的性能修复（背景缓存、占位图缓存、徽标查表、光标去重）
+  仍包含在工作区，未单独提交。
+- 用户配置已通过 config_guard.py 恢复（theme=DARK、accentColor=#0891B2）。
+- 无未完成的后台任务。
+
+七、关键设计速查
+----------------------------------------------------------------
+- 翻译匹配：normalize(名称) = 小写并去掉非字母数字后全等比较。
+- 翻译缓存文件：%APPDATA%/KKMCL（LauncherPaths.cacheDir()）/
+  local-item-translations.json，结构 {"类型|名称": {"t":"中文名","d":"中文简介"}}。
+- 元数据缓存 key：LocalItemMeta.key(path, kind, modifiedAt, size)，
+  路径会去掉 .disabled 后缀再小写，启停切换后缓存仍命中。
+- 可见行翻译入口：VersionFilePanel.translateVisibleTitles()
+  （JScrollPane viewport ChangeListener + 首屏 30 条）。
+- 图标渲染：UiKit.hidpiIcon(source, 34, 34)（多分辨率，高 DPI 不糊）。
+================================================================

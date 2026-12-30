@@ -82,12 +82,19 @@ public class MainWindow extends JFrame {
             @Override
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
+                // 缓存解析后的背景图：原来每次重绘都要 stat 文件、建目录，动画会抖
+                if (paintBackgroundImage == null) {
+                    paintBackgroundImage = BackgroundPainter.image(imagePath());
+                }
                 LauncherConfig cfg = LauncherConfig.get();
                 BackgroundPainter.paint(g2, getWidth(), getHeight(),
-                        BackgroundPainter.image(imagePath()),
+                        paintBackgroundImage,
                         cfg.getBackgroundMode(), cfg.getBackgroundDim(), UiKit.BG);
                 g2.dispose();
             }
+
+            /** 缓存由 applyPersonalization() 统一失效，避免每帧读盘 */
+            private java.awt.image.BufferedImage paintBackgroundImage;
 
             /** 配置里可能只存了 Kernel 下的文件名 */
             private java.nio.file.Path imagePath() {
@@ -184,6 +191,7 @@ public class MainWindow extends JFrame {
         // 背景图变了要重新读盘
         BackgroundPainter.invalidate();
         if (rootPanel != null) {
+            clearCachedBackground(rootPanel);
             UiKit.makePageBackgroundTransparent(rootPanel);
             rootPanel.repaint();
         }
@@ -217,6 +225,17 @@ public class MainWindow extends JFrame {
         } else if (!musicPath.isBlank() || !music.isBlank()) {
             playingMusic = "";
             BackgroundMusicPlayer.stop();
+        }
+    }
+
+    /** 清掉 rootPanel 匿名类里缓存的背景图（换了背景图/配置后调用）。 */
+    private void clearCachedBackground(JPanel root) {
+        try {
+            java.lang.reflect.Field field = root.getClass().getDeclaredField("paintBackgroundImage");
+            field.setAccessible(true);
+            field.set(root, null);
+        } catch (ReflectiveOperationException ignored) {
+            // 拿不到就靠 BackgroundPainter 自身缓存兜底
         }
     }
 
@@ -569,14 +588,21 @@ public class MainWindow extends JFrame {
     private void endWindowAction() {
         resizing = false;
         moving = false;
+        currentCursorType = Cursor.DEFAULT_CURSOR;
         setCursor(Cursor.getDefaultCursor());
     }
 
+    /** 当前窗口光标类型，避免每次鼠标移动都重复 setCursor（Windows 下较慢）。 */
+    private int currentCursorType = Cursor.DEFAULT_CURSOR;
+
     private void updateResizeCursor(MouseEvent mouse) {
         int direction = resizeDirectionAt(framePoint(mouse));
-        setCursor(direction == 0
-                ? Cursor.getDefaultCursor()
-                : Cursor.getPredefinedCursor(cursorType(direction)));
+        int type = direction == 0 ? Cursor.DEFAULT_CURSOR : cursorType(direction);
+        if (type == currentCursorType) {
+            return;
+        }
+        currentCursorType = type;
+        setCursor(Cursor.getPredefinedCursor(type));
     }
 
     private Point framePoint(MouseEvent mouse) {

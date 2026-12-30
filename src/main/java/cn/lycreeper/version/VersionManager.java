@@ -252,6 +252,83 @@ public final class VersionManager {
         return Files.isRegularFile(jsonPath(id));
     }
 
+    /**
+     * 重命名一个已安装版本。
+     *
+     * <p>版本目录、版本 JSON / 客户端 jar（以及以 id 命名的 natives 目录）
+     * 都按「目录名 = 版本 id」的约定一起改名，JSON 里的 id / jar 字段同步更新。
+     * 有别的版本继承它时拒绝，避免把继承链改坏。</p>
+     */
+    public void rename(String fromId, String toId) throws IOException {
+        if (fromId == null || fromId.isBlank() || toId == null || toId.isBlank()) {
+            throw new IOException("版本名称不能为空");
+        }
+        if (fromId.equals(toId)) {
+            return;
+        }
+        if (!toId.matches("[^\\\\/:*?\"<>|]+")) {
+            throw new IOException("版本名称不能包含以下字符: \\ / : * ? \" < > |");
+        }
+        Path fromDir = LauncherPaths.versionDir(gameDir, fromId);
+        Path toDir = LauncherPaths.versionDir(gameDir, toId);
+        if (!Files.isDirectory(fromDir)) {
+            throw new IOException("版本目录不存在: " + fromDir);
+        }
+        if (Files.exists(toDir)) {
+            throw new IOException("目标版本名已存在: " + toId);
+        }
+        List<String> dependents = dependentsOf(fromId);
+        if (!dependents.isEmpty()) {
+            throw new IOException("无法重命名 " + fromId + "：以下版本继承了它 —— "
+                    + String.join("、", dependents));
+        }
+
+        Files.move(fromDir, toDir);
+
+        // json / jar 的「以 id 命名」约定
+        Path oldJson = toDir.resolve(fromId + ".json");
+        Path newJson = toDir.resolve(toId + ".json");
+        if (Files.isRegularFile(oldJson)) {
+            Files.move(oldJson, newJson);
+        }
+        Path oldJar = toDir.resolve(fromId + ".jar");
+        Path newJar = toDir.resolve(toId + ".jar");
+        if (Files.isRegularFile(oldJar)) {
+            Files.move(oldJar, newJar);
+        }
+        Path oldNatives = toDir.resolve(fromId + "-natives");
+        if (Files.isDirectory(oldNatives)) {
+            try {
+                Files.move(oldNatives, toDir.resolve(toId + "-natives"));
+            } catch (IOException ignored) {
+                // 下次启动会重新解压，改名失败不影响使用
+            }
+        }
+
+        if (Files.isRegularFile(newJson)) {
+            try {
+                JsonObject json = com.google.gson.JsonParser.parseString(
+                        Files.readString(newJson, java.nio.charset.StandardCharsets.UTF_8))
+                        .getAsJsonObject();
+                boolean changed = false;
+                if (json.has("id") && fromId.equals(json.get("id").getAsString())) {
+                    json.addProperty("id", toId);
+                    changed = true;
+                }
+                if (json.has("jar") && fromId.equals(json.get("jar").getAsString())) {
+                    json.addProperty("jar", toId);
+                    changed = true;
+                }
+                if (changed) {
+                    Files.writeString(newJson, VersionJson.gson().toJson(json),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                }
+            } catch (RuntimeException e) {
+                throw new IOException("重命名后更新版本 JSON 失败: " + e.getMessage(), e);
+            }
+        }
+    }
+
     /** 版本名有没有被占用，不分大小写。 */
     public boolean nameTaken(String name) {
         if (name == null || name.isBlank()) {

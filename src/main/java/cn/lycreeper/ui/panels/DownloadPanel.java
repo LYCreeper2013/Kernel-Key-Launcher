@@ -8,11 +8,8 @@ import java.awt.Dialog;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.GridBagLayout;
 import java.awt.Rectangle;
-import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.event.MouseAdapter;
@@ -54,7 +51,6 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
-import javax.swing.border.LineBorder;
 import javax.swing.border.MatteBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -73,7 +69,6 @@ import cn.lycreeper.util.ModpackService.ModpackInfo;
 import cn.lycreeper.util.ModpackService.ModpackVersion;
 import cn.lycreeper.util.ModrinthService;
 import cn.lycreeper.util.ModrinthService.ModSearchResult;
-import cn.lycreeper.util.ModrinthService.ModVersion;
 import cn.lycreeper.version.LoaderType;
 import cn.lycreeper.version.VersionManager;
 import cn.lycreeper.version.VersionManifest;
@@ -168,6 +163,14 @@ public class DownloadPanel extends JPanel {
 
     /** 版本清单缓存，VersionManifest 里缓存 10 分钟 */
     private List<VersionManifest.ManifestVersion> allVersions;
+    /**
+     * 版本 id → 徽标类型 的查表。
+     *
+     * <p>版本列表渲染器每个单元格都要查类型；原来每次线性扫 allVersions
+     * （700+ 条），滚动时每帧要扫几万次，直接拖慢绘制。</p>
+     */
+    private final java.util.Map<String, UiKit.VersionBadge> versionBadgeIndex =
+            new java.util.HashMap<>();
 
     // 下载日志（常驻页面底部，四个标签页共用）
     private JTextArea downloadLogArea;
@@ -259,7 +262,7 @@ public class DownloadPanel extends JPanel {
     private record TargetOption(String id, String label, boolean rootDir) {
 
         static TargetOption rootEntry() {
-            return new TargetOption("", "游戏根目录（不指定版本）", true);
+            return new TargetOption("", "游戏根目录", true);
         }
 
         static TargetOption of(VersionManager.InstalledVersion version) {
@@ -793,11 +796,10 @@ public class DownloadPanel extends JPanel {
 
     /** 查这个版本 ID 在清单里的类型；找不到就按正式版处理 */
     private UiKit.VersionBadge badgeOf(String versionId) {
-        if (allVersions != null) {
-            for (VersionManifest.ManifestVersion entry : allVersions) {
-                if (entry.id().equals(versionId)) {
-                    return UiKit.VersionBadge.ofManifestType(entry.type());
-                }
+        if (versionId != null && versionBadgeIndex != null) {
+            UiKit.VersionBadge indexed = versionBadgeIndex.get(versionId);
+            if (indexed != null) {
+                return indexed;
             }
         }
         // 清单里没有（比如刚装的自定义版本），按命名猜一下
@@ -850,6 +852,10 @@ public class DownloadPanel extends JPanel {
 
         Async.supplyThen(VersionManifest::all, versions -> {
             allVersions = versions;
+            versionBadgeIndex.clear();
+            for (VersionManifest.ManifestVersion entry : versions) {
+                versionBadgeIndex.put(entry.id(), UiKit.VersionBadge.ofManifestType(entry.type()));
+            }
             populateVersionLists();
             globalLoadingOverlay.setVisible(false);
             versionContentPanel.setVisible(true);
@@ -1249,7 +1255,7 @@ public class DownloadPanel extends JPanel {
     /**
      * 目标版本对应的 Minecraft 版本号。
      *
-     * <p>先走 {@link VersionResolver#deepBaseVersion}：整合包常见 PCL 导出格式，
+     * <p>先走 ：整合包常见导出格式，
      * 没有 inheritsFrom，MC 版本藏在 clientVersion / patches / jar 里，
      * 只看继承链会拿到「黄铜协奏曲-1.2.0」这种包名，推荐就全失效了。</p>
      */

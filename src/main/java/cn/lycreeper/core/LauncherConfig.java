@@ -11,8 +11,6 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
-import cn.lycreeper.util.LaunchProfile;
-
 /**
  * 启动器配置，存成 JSON，读进来先把数值钳到合法范围。
  */
@@ -21,7 +19,7 @@ public final class LauncherConfig {
     /** 下载源。BMCLAPI 是国内镜像，快一些 */
     public enum Mirror {
         OFFICIAL("官方源"),
-        BMCLAPI("BMCLAPI 镜像（中国大陆加速）");
+        BMCLAPI("BMCLAPI 镜像");
 
         private final String label;
 
@@ -119,10 +117,6 @@ public final class LauncherConfig {
     private String lastAccountUuid = "";
     /** 离线登录的玩家名 */
     private String offlineUsername = "";
-
-    // ---- 启动配置文件 ----
-    /** 当前配置 ID，空串表示用全局默认 */
-    private String activeProfileId = "";
 
     // 内存上下限，太小游戏起不来
     private static final int MIN_MEMORY_FLOOR = 512;
@@ -616,35 +610,6 @@ public final class LauncherConfig {
 
     public void setOfflineUsername(String offlineUsername) {
         this.offlineUsername = offlineUsername == null ? "" : offlineUsername.trim();
-    }
-
-    /** 当前配置 ID，空串表示全局默认 */
-    public String getActiveProfileId() {
-        return activeProfileId == null ? "" : activeProfileId.trim();
-    }
-
-    public void setActiveProfileId(String activeProfileId) {
-        this.activeProfileId = activeProfileId == null ? "" : activeProfileId.trim();
-    }
-
-    /** 把配置文件的字段套到当前配置上 */
-    public void applyProfile(cn.lycreeper.util.LaunchProfile p) {
-        if (p == null) {
-            return;
-        }
-        setJavaPath(p.javaPath);
-        setMinMemoryMb(p.minMemoryMb);
-        setMaxMemoryMb(p.maxMemoryMb);
-        setExtraJvmArgs(p.extraJvmArgs);
-        setExtraGameArgs(p.extraGameArgs);
-        setWindowWidth(p.windowWidth);
-        setWindowHeight(p.windowHeight);
-        setQuickPlayEnabled(p.quickPlayEnabled);
-        setQuickPlayServer(p.quickPlayServer);
-        setQuickPlayPort(p.quickPlayPort);
-        setCloseAfterLaunch(p.closeAfterLaunch);
-        setShowGameLog(p.showGameLog);
-        setOfflineUsername(p.offlineUsername);
     }
 
     public boolean isQuickPlayEnabled() {

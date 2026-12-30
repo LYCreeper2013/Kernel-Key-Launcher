@@ -1,6 +1,7 @@
 package cn.lycreeper.ui;
 
 import cn.lycreeper.core.Async;
+import cn.lycreeper.util.Images;
 import cn.lycreeper.net.Http;
 
 import javax.imageio.ImageIO;
@@ -22,7 +23,6 @@ import java.awt.image.AbstractMultiResolutionImage;
 import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Map;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -2516,7 +2516,9 @@ public final class UiKit {
      */
     public static ImageIcon cachedRemoteIcon(String url, int size, int arc,
                                              String fallbackResource, JComponent repaintTarget) {
-        ImageIcon fallback = imageIcon(fallbackResource, size, arc);
+        // 占位图走缓存：列表滚动时每行每个像素都要调用本方法，
+        // 每次都 ImageIO 读盘 + 缩放会直接把 EDT 拖死。
+        ImageIcon fallback = fallbackIcon(fallbackResource, size, arc);
         if (url == null || url.isBlank() || size <= 0) {
             return fallback;
         }
@@ -2552,6 +2554,32 @@ public final class UiKit {
         return fallback;
     }
 
+    /**
+     * 占位图缓存（key = 资源路径 + 尺寸 + 圆角）。
+     *
+     * <p>远程图标没回来之前每帧都要拿占位图。原来每次都重新读盘、重缩放，
+     * 一张 512px 的 pack.png 每调用一次要几毫秒，列表滚动就卡。</p>
+     */
+    private static final java.util.Map<String, ImageIcon> FALLBACK_ICON_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 带缓存的占位图；拿不到时退回普通的 imageIcon。 */
+    public static ImageIcon fallbackIcon(String resourcePath, int size, int arc) {
+        if (resourcePath == null || size <= 0) {
+            return null;
+        }
+        String key = resourcePath + "|" + size + "|" + arc;
+        ImageIcon cached = FALLBACK_ICON_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        ImageIcon icon = readImageIcon(resourcePath, size, arc);
+        if (icon != null) {
+            FALLBACK_ICON_CACHE.put(key, icon);
+        }
+        return icon;
+    }
+
     /** 远程图标总开关；配置读取失败时按允许处理。 */
     private static boolean remoteIconsEnabled() {
         try {
@@ -2561,11 +2589,25 @@ public final class UiKit {
         }
     }
 
-    /** 同步下载并缩放远程图标；失败返回 null（调用方自己决定占位图）。 */
-    private static ImageIcon loadRemoteIcon(String url, int size, int arc) {        try {
+    /**
+     * 同步下载并缩放远程图标；失败返回 null（调用方自己决定占位图）。
+     *
+     * <p>Modrinth / 麦块的图标大量是 WebP，必须走 {@link Images#decode(byte[])}；
+     * 万一解码失败（例如运行环境缺少 WebP 插件），再退回项目的 icon.png。</p>
+     */
+    private static ImageIcon loadRemoteIcon(String url, int size, int arc) {
+        try {
             byte[] bytes = Http.getBytes(url, Duration.ofSeconds(20), Http.USER_AGENT);
-            BufferedImage source = ImageIO.read(new ByteArrayInputStream(bytes));
-            return scaleIcon(source, size, arc);
+            BufferedImage source = Images.decode(bytes);
+            if (source == null) {
+                String fallbackUrl = Images.fallbackIconUrl(url);
+                if (fallbackUrl != null) {
+                    byte[] fallbackBytes = Http.getBytes(fallbackUrl,
+                            Duration.ofSeconds(20), Http.USER_AGENT);
+                    source = Images.decode(fallbackBytes);
+                }
+            }
+            return source == null ? null : scaleIcon(source, size, arc);
         } catch (IOException | RuntimeException e) {
             return null;
         }
@@ -2573,6 +2615,11 @@ public final class UiKit {
 
     /** 读取 classpath 图片并缩放到指定尺寸，可选圆角裁切。 */
     public static ImageIcon imageIcon(String resourcePath, int size, int arc) {
+        return fallbackIcon(resourcePath, size, arc);
+    }
+
+    /** 真正读资源并缩放的地方；不要在图片加载的热路径里直接调用。 */
+    private static ImageIcon readImageIcon(String resourcePath, int size, int arc) {
         if (size <= 0) {
             return null;
         }
@@ -2626,8 +2673,15 @@ public final class UiKit {
         }
         try {
             byte[] bytes = Http.getBytes(url, Duration.ofSeconds(20), Http.USER_AGENT);
-            BufferedImage source = ImageIO.read(new ByteArrayInputStream(bytes));
-            ImageIcon icon = scaleIcon(source, size, arc);
+            BufferedImage source = Images.decode(bytes);
+            if (source == null) {
+                String fallbackUrl = Images.fallbackIconUrl(url);
+                if (fallbackUrl != null) {
+                    source = Images.decode(Http.getBytes(fallbackUrl,
+                            Duration.ofSeconds(20), Http.USER_AGENT));
+                }
+            }
+            ImageIcon icon = source == null ? null : scaleIcon(source, size, arc);
             return icon == null ? fallback : icon;
         } catch (Exception e) {
             return fallback;

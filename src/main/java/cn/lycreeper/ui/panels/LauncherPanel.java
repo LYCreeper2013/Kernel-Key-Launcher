@@ -13,11 +13,7 @@ import cn.lycreeper.ui.VersionEvents;
 import cn.lycreeper.ui.UiKit;
 import cn.lycreeper.ui.dialogs.CrashReportDialog;
 import cn.lycreeper.ui.dialogs.JavaDownloadDialog;
-import cn.lycreeper.ui.dialogs.ProfilesDialog;
-import cn.lycreeper.ui.dialogs.ToolsDialog;
 import cn.lycreeper.ui.dialogs.VersionManagerDialog;
-import cn.lycreeper.util.LaunchProfile;
-import cn.lycreeper.util.LaunchProfileManager;
 import cn.lycreeper.util.HeadService;
 import cn.lycreeper.util.JavaUtil;
 import cn.lycreeper.util.MicrosoftAuthenticator;
@@ -54,10 +50,6 @@ public class LauncherPanel extends JPanel {
     private JProgressBar progressBar;
     private JLabel modLoaderStatusLabel;
     private JCheckBox gameOutputCheckbox;
-
-    // 启动配置文件
-    private JComboBox<LaunchProfile> profileCombo;
-    private JButton profileManagerButton;
 
     /** 左右分栏和右栏，自定义主页要换掉右栏内容 */
     private JSplitPane splitPane;
@@ -228,13 +220,6 @@ public class LauncherPanel extends JPanel {
         topPanel.setLayout(new BorderLayout(12, 0));
         topPanel.setBorder(new EmptyBorder(14, PAGE_PADDING, 14, PAGE_PADDING));
 
-        // 启动配置文件管理按钮
-        profileManagerButton = UiKit.smallSecondaryButton("配置管理");
-        profileManagerButton.setToolTipText("新建、编辑或删除启动配置文件");
-        profileManagerButton.addActionListener(e -> openProfileManager());
-
-        refreshProfileCombo();
-
         JPanel leftRow = new JPanel();
         leftRow.setOpaque(false);
         leftRow.setLayout(new BoxLayout(leftRow, BoxLayout.X_AXIS));
@@ -269,36 +254,6 @@ public class LauncherPanel extends JPanel {
         leftRow.add(gameVersionCombo);
         leftRow.add(Box.createHorizontalStrut(GAP_SM));
         leftRow.add(modLoaderStatusLabel);
-        leftRow.add(Box.createHorizontalStrut(GAP_LG));
-
-        // 启动配置文件选择器
-        JLabel profileLabel = new JLabel("配置文件");
-        profileLabel.setFont(UiKit.SMALL_BOLD_FONT);
-        profileLabel.setForeground(UiKit.TEXT_SECONDARY);
-        profileLabel.setAlignmentY(Component.CENTER_ALIGNMENT);
-
-        profileCombo = new JComboBox<>();
-        profileCombo.setPreferredSize(new Dimension(200, CONTROL_HEIGHT));
-        profileCombo.setMaximumSize(new Dimension(200, CONTROL_HEIGHT));
-        profileCombo.setMinimumSize(new Dimension(120, CONTROL_HEIGHT));
-        profileCombo.setAlignmentY(Component.CENTER_ALIGNMENT);
-        UiKit.styleComboBox(profileCombo);
-        profileCombo.setToolTipText("选择启动配置文件；可在设置中保存/切换不同的启动参数");
-        profileCombo.addActionListener(e -> {
-            LaunchProfile selected = (LaunchProfile) profileCombo.getSelectedItem();
-            if (selected != null) {
-                config.setActiveProfileId(selected.id);
-                try {
-                    config.save();
-                } catch (RuntimeException ignored) {
-                }
-                addLog("已切换启动配置: " + selected.name);
-            }
-        });
-
-        leftRow.add(profileLabel);
-        leftRow.add(Box.createHorizontalStrut(GAP_SM));
-        leftRow.add(profileCombo);
 
         JPanel rightRow = new JPanel();
         rightRow.setOpaque(false);
@@ -309,20 +264,12 @@ public class LauncherPanel extends JPanel {
         refreshButton.addActionListener(e -> loadGameVersions());
 
         manageButton = UiKit.smallSecondaryButton("版本管理");
-        manageButton.setToolTipText("删除 / 校验修复 / 打开已安装的版本");
+        manageButton.setToolTipText("管理当前版本：模组 / 资源包 / 光影 / 存档 / 版本名称");
         manageButton.addActionListener(e -> openVersionManager());
-
-        JButton toolsButton = UiKit.smallSecondaryButton("工具");
-        toolsButton.setToolTipText("模组管理、存档备份、快速联机与常用目录 (Ctrl+M)");
-        toolsButton.addActionListener(e -> openTools());
 
         rightRow.add(refreshButton);
         rightRow.add(Box.createHorizontalStrut(GAP_SM));
         rightRow.add(manageButton);
-        rightRow.add(Box.createHorizontalStrut(GAP_SM));
-        rightRow.add(toolsButton);
-        rightRow.add(Box.createHorizontalStrut(GAP_SM));
-        rightRow.add(profileManagerButton);
 
         topPanel.add(leftRow, BorderLayout.WEST);
         topPanel.add(rightRow, BorderLayout.EAST);
@@ -806,10 +753,13 @@ public class LauncherPanel extends JPanel {
         }
     }
 
-    /** 打开版本管理对话框。 */
+    /** 打开版本管理对话框，默认定位到当前选中的版本。 */
     private void openVersionManager() {
         Window owner = SwingUtilities.getWindowAncestor(this);
-        new VersionManagerDialog(owner, gameDir).setVisible(true);
+        VersionManager.InstalledVersion selected =
+                (VersionManager.InstalledVersion) gameVersionCombo.getSelectedItem();
+        String versionId = selected != null ? selected.id : null;
+        new VersionManagerDialog(owner, gameDir, versionId).setVisible(true);
     }
 
     /** 跳到设置页 */
@@ -819,66 +769,7 @@ public class LauncherPanel extends JPanel {
         }
     }
 
-    /** 打开启动配置文件管理对话框。 */
-    private void openProfileManager() {
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        new ProfilesDialog(owner, config).setVisible(true);
-        refreshProfileCombo();
-    }
-
-    /** 刷新顶部工具栏中的配置文件下拉框。 */
-    private void refreshProfileCombo() {
-        if (profileCombo == null) {
-            return;
-        }
-        LaunchProfile selected = (LaunchProfile) profileCombo.getSelectedItem();
-        String selectedId = selected == null ? null : selected.id;
-
-        profileCombo.removeAllItems();
-        LaunchProfileManager manager = LaunchProfileManager.get();
-        for (LaunchProfile p : manager.all()) {
-            profileCombo.addItem(p);
-        }
-
-        // 恢复上次选的配置，没有就选第一个
-        boolean restored = false;
-        if (selectedId != null && !selectedId.isBlank()) {
-            for (int i = 0; i < profileCombo.getItemCount(); i++) {
-                LaunchProfile p = profileCombo.getItemAt(i);
-                if (p.id.equals(selectedId)) {
-                    profileCombo.setSelectedIndex(i);
-                    restored = true;
-                    break;
-                }
-            }
-        }
-        if (!restored && profileCombo.getItemCount() > 0) {
-            profileCombo.setSelectedIndex(0);
-        }
-
-        // 若配置中记录了活跃配置，优先选中它
-        String activeId = config.getActiveProfileId();
-        if (activeId != null && !activeId.isBlank()) {
-            for (int i = 0; i < profileCombo.getItemCount(); i++) {
-                LaunchProfile p = profileCombo.getItemAt(i);
-                if (p.id.equals(activeId)) {
-                    profileCombo.setSelectedIndex(i);
-                    break;
-                }
-            }
-        }
-    }
-
-    /** 打开工具箱（模组 / 存档备份 / 快速联机 / 常用目录）。 */
-    private void openTools() {
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        VersionManager.InstalledVersion selected =
-                (VersionManager.InstalledVersion) gameVersionCombo.getSelectedItem();
-        Path toolsDir = selected == null ? gameDir : config.resolveLaunchGameDir(selected.id);
-        new ToolsDialog(owner, toolsDir).setVisible(true);
-    }
-
-    /** 常用操作的键盘快捷键：F5 刷新、Ctrl+Enter 启动、Ctrl+, 设置、Ctrl+M 工具。 */
+    /** 常用操作的键盘快捷键：F5 刷新、Ctrl+Enter 启动、Ctrl+, 设置。 */
     private void installShortcuts() {
         // 无显示环境（单元测试/无人值守环境）没有菜单快捷键掩码，
         // 无显示环境没有快捷键掩码，会抛 HeadlessException
@@ -889,7 +780,6 @@ public class LauncherPanel extends JPanel {
         bindShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0), "kkmcl-refresh", this::loadGameVersions);
         bindShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuMask), "kkmcl-launch", this::launchGame);
         bindShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, menuMask), "kkmcl-settings", this::openSettings);
-        bindShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_M, menuMask), "kkmcl-tools", this::openTools);
     }
 
     private void bindShortcut(KeyStroke keyStroke, String actionKey, Runnable action) {
@@ -1151,24 +1041,6 @@ public class LauncherPanel extends JPanel {
         }
 
         persistSettings();
-
-        // 应用选中的启动配置文件（若有）：覆盖全局默认设置，
-        // 但不覆盖版本、玩家名、快速联机等已在此处确定的值。
-        String activeId = config.getActiveProfileId();
-        if (activeId != null && !activeId.isBlank()) {
-            LaunchProfile active = LaunchProfileManager.get().find(activeId);
-            if (active != null) {
-                config.applyProfile(active);
-                addLog("已应用启动配置: " + active.name);
-            } else {
-                // 活跃配置不存在，清空引用
-                config.setActiveProfileId("");
-                try {
-                    config.save();
-                } catch (RuntimeException ignored) {
-                }
-            }
-        }
 
         int minMemory = config.getMinMemoryMb();
         int maxMemory = config.getMaxMemoryMb();

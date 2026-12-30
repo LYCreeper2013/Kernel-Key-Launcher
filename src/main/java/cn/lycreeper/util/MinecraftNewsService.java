@@ -3,9 +3,7 @@ package cn.lycreeper.util;
 import cn.lycreeper.net.Http;
 import cn.lycreeper.version.VersionManifest;
 
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -436,7 +434,7 @@ public final class MinecraftNewsService {
         }
         try {
             byte[] bytes = Http.getBytes(imageUrl, Duration.ofSeconds(30), BROWSER_UA);
-            return ImageIO.read(new ByteArrayInputStream(bytes));
+            return Images.decode(bytes);
         } catch (IOException | RuntimeException e) {
             return null;
         }

@@ -26,6 +26,18 @@
             <artifactId>gson</artifactId>
             <version>2.10.1</version>
         </dependency>
+        <!--
+            WebP 图标解码：Modrinth 与麦块返回的图标大量是 .webp，
+            JDK 自带 ImageIO 只支持 png/jpg/gif/bmp，会直接解不出来
+            （表现为「只有个别图标能显示」）。TwelveMonkeys 的纯 Java
+            WebP 插件注册成 ImageIO reader 即可；它依赖 imageio-core
+            与 common-image / common-io / common-lang，构建时一起打进胖 JAR。
+        -->
+        <dependency>
+            <groupId>com.twelvemonkeys.imageio</groupId>
+            <artifactId>imageio-webp</artifactId>
+            <version>3.12.0</version>
+        </dependency>
         <!-- 背景音乐：JDK 只能播 wav/au/aiff，mp3 要靠这几个解码库 -->
         <dependency>
             <groupId>com.googlecode.soundlibs</groupId>

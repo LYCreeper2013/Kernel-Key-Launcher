@@ -15,14 +15,17 @@ import java.awt.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 
-/** 版本管理：查看、校验修复、删除已安装版本 */
+/**
+ * 版本管理：左侧选版本，右侧管理该版本的
+ * 模组 / 资源包 / 光影 / 存档与版本名称，并保留校验修复、删除等操作。
+ */
 public class VersionManagerDialog extends JDialog {
 
     private final Path gameDir;
     private final VersionManager versionManager;
     private final VersionInstaller versionInstaller;
+    private final String initialVersionId;
 
     private final DefaultListModel<VersionManager.InstalledVersion> listModel = new DefaultListModel<>();
     private final JList<VersionManager.InstalledVersion> versionList = new JList<>(listModel);
@@ -39,18 +42,37 @@ public class VersionManagerDialog extends JDialog {
     private final JButton refreshButton = UiKit.smallButton("刷新", UiKit.NEUTRAL);
     private final JButton cancelTaskButton = UiKit.button("取消操作", UiKit.WARNING, Color.WHITE);
 
+    private final VersionFilePanel modsPanel =
+            new VersionFilePanel("模组", "mods 目录为空：把 .jar 放进该目录后点「刷新」即可看到", false);
+    private final VersionFilePanel resourcePacksPanel =
+            new VersionFilePanel("资源包", "resourcepacks 目录为空：可把资源包 zip 或文件夹放进该目录");
+    private final VersionFilePanel shaderPacksPanel =
+            new VersionFilePanel("光影", "shaderpacks 目录为空：可把光影包 zip 或文件夹放进该目录");
+    private final VersionSavePanel savesPanel = new VersionSavePanel();
+
+    private final JTextField versionNameField = new JTextField(18);
+    private final JButton renameButton = UiKit.smallButton("重命名", UiKit.PRIMARY);
+    private final JLabel versionNameHint = new JLabel(" ");
+
     private TaskMonitor.Cancellable runningMonitor;
     private boolean busy;
+    /** 上一帧详情里显示的版本 id，用来判断输入框要不要跟着换 */
+    private String shownVersionId;
 
     public VersionManagerDialog(Window owner, Path gameDir) {
+        this(owner, gameDir, null);
+    }
+
+    public VersionManagerDialog(Window owner, Path gameDir, String initialVersionId) {
         super(owner, "版本管理", ModalityType.APPLICATION_MODAL);
         this.gameDir = gameDir;
         this.versionManager = new VersionManager(gameDir);
         this.versionInstaller = new VersionInstaller(gameDir);
+        this.initialVersionId = initialVersionId;
 
         buildUi();
-        setSize(880, 560);
-        setMinimumSize(new Dimension(720, 440));
+        setSize(1040, 720);
+        setMinimumSize(new Dimension(880, 560));
         setLocationRelativeTo(owner);
 
         reload();
@@ -78,7 +100,8 @@ public class VersionManagerDialog extends JDialog {
                 BorderFactory.createMatteBorder(0, 0, 1, 0, UiKit.BORDER),
                 new EmptyBorder(10, 14, 10, 14)));
 
-        JPanel titlePanel = UiKit.pageHeader("版本管理", "游戏目录: " + gameDir,
+        JPanel titlePanel = UiKit.pageHeader("版本管理",
+                "左侧选择版本，右侧管理该版本的模组 / 资源包 / 光影 / 存档与版本名称",
                 UiKit.PRIMARY_DARK);
 
         JPanel headerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
@@ -106,16 +129,16 @@ public class VersionManagerDialog extends JDialog {
         JScrollPane listScroll = new JScrollPane(versionList);
         listScroll.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, UiKit.BORDER));
         listScroll.getVerticalScrollBar().setUnitIncrement(16);
-        listScroll.setPreferredSize(new Dimension(320, 400));
+        listScroll.setPreferredSize(new Dimension(280, 400));
 
-        // ---- 右侧详情 + 操作 + 日志 ----
-        JPanel right = new JPanel(new BorderLayout(0, 8));
+        // ---- 右侧：版本信息 + 重命名 + 分类面板 + 原操作/日志 ----
+        JPanel right = new JPanel(new BorderLayout(0, 0));
         right.setBackground(UiKit.BG);
-        right.setBorder(new EmptyBorder(12, 12, 12, 12));
 
         JPanel rightTop = new JPanel();
         rightTop.setLayout(new BoxLayout(rightTop, BoxLayout.Y_AXIS));
-        rightTop.setOpaque(false);
+        rightTop.setBackground(UiKit.BG);
+        rightTop.setBorder(new EmptyBorder(10, 14, 4, 14));
 
         detailName.setFont(UiKit.TITLE_FONT);
         detailName.setForeground(UiKit.TEXT);
@@ -134,23 +157,66 @@ public class VersionManagerDialog extends JDialog {
         rightTop.add(detailPath);
         rightTop.add(Box.createVerticalStrut(4));
         rightTop.add(detailState);
-        rightTop.add(Box.createVerticalStrut(10));
+
+        rightTop.add(Box.createVerticalStrut(8));
+
+        // 版本名称重命名行
+        JPanel renameRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        renameRow.setOpaque(false);
+        renameRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel renameLabel = new JLabel("版本名称:");
+        renameLabel.setFont(UiKit.LABEL_FONT);
+        renameLabel.setForeground(UiKit.TEXT_SECONDARY);
+        UiKit.styleTextField(versionNameField);
+        versionNameField.setPreferredSize(new Dimension(220, UiKit.CONTROL_HEIGHT));
+        versionNameField.setToolTipText("版本在 versions 目录下的名称；会同步重命名版本目录与 JSON / jar");
+        renameButton.setToolTipText("把当前版本重命名为输入框中的名称");
+        renameButton.addActionListener(e -> renameSelected());
+        versionNameField.addActionListener(e -> renameSelected());
+        versionNameHint.setFont(UiKit.TINY_FONT);
+        versionNameHint.setForeground(UiKit.MUTED);
+        renameRow.add(renameLabel);
+        renameRow.add(versionNameField);
+        renameRow.add(renameButton);
+        renameRow.add(versionNameHint);
+        rightTop.add(renameRow);
+        rightTop.add(Box.createVerticalStrut(6));
+
+        rightTop.add(Box.createVerticalStrut(4));
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         actions.setOpaque(false);
+        actions.setAlignmentX(Component.LEFT_ALIGNMENT);
         actions.add(repairButton);
         actions.add(openDirButton);
         actions.add(deleteButton);
         rightTop.add(actions);
 
+        rightTop.setMaximumSize(new Dimension(Integer.MAX_VALUE, rightTop.getPreferredSize().height));
         right.add(rightTop, BorderLayout.NORTH);
+
+        JTabbedPane tabs = UiKit.leftNavTabs();
+        tabs.addTab("模组", modsPanel);
+        tabs.addTab("资源包", resourcePacksPanel);
+        tabs.addTab("光影", shaderPacksPanel);
+        tabs.addTab("存档", savesPanel);
+        UiKit.refreshTabForegrounds(tabs);
+        tabs.addChangeListener(e -> UiKit.refreshTabForegrounds(tabs));
+
+        JPanel tabArea = new JPanel(new BorderLayout());
+        tabArea.setBackground(UiKit.BG);
+        tabArea.setBorder(new EmptyBorder(0, 8, 4, 8));
+        tabArea.add(tabs, BorderLayout.CENTER);
 
         JScrollPane logScroll = new JScrollPane(logArea);
         logScroll.setBorder(BorderFactory.createLineBorder(UiKit.BORDER));
-        right.add(logScroll, BorderLayout.CENTER);
+        logScroll.setPreferredSize(new Dimension(100, 84));
+
+        right.add(tabArea, BorderLayout.CENTER);
+        right.add(logScroll, BorderLayout.SOUTH);
 
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, listScroll, right);
-        split.setDividerLocation(320);
+        split.setDividerLocation(280);
         split.setBorder(null);
         split.setDividerSize(0);
 
@@ -237,7 +303,7 @@ public class VersionManagerDialog extends JDialog {
 
     private void reload() {
         VersionManager.InstalledVersion previous = versionList.getSelectedValue();
-        String targetId = previous != null ? previous.id : null;
+        String targetId = previous != null ? previous.id : initialVersionId;
 
         appendLog("正在扫描已安装版本...");
         Async.supplyThen(versionManager::list, versions -> {
@@ -272,16 +338,26 @@ public class VersionManagerDialog extends JDialog {
         repairButton.setEnabled(has && !busy);
         openDirButton.setEnabled(has && !busy);
         deleteButton.setEnabled(has && !busy);
+        renameButton.setEnabled(has && !busy);
+        versionNameField.setEnabled(has && !busy);
 
         if (!has) {
             detailName.setText("未选择版本");
             detailPath.setText(" ");
             detailState.setText(" ");
+            shownVersionId = null;
+            versionNameField.setText("");
+            versionNameHint.setText(" ");
+            modsPanel.setDirectory(null);
+            resourcePacksPanel.setDirectory(null);
+            shaderPacksPanel.setDirectory(null);
+            savesPanel.setDirectory(null, null);
             return;
         }
 
+        Path versionDir = LauncherPaths.versionDir(gameDir, version.id);
         detailName.setText(version.displayName() + (version.broken ? "（配置损坏）" : ""));
-        detailPath.setText(LauncherPaths.versionDir(gameDir, version.id).toString());
+        detailPath.setText(versionDir.toString());
 
         StringBuilder state = new StringBuilder();
         state.append("加载器: ").append(version.loader.displayName());
@@ -292,9 +368,102 @@ public class VersionManagerDialog extends JDialog {
         }
         detailState.setText(state.toString());
         detailState.setForeground(version.broken || !version.hasJar ? UiKit.DANGER : UiKit.TEXT);
+
+        // 换到另一个版本时才重置输入框；重命名失败时保留用户输入
+        if (!version.id.equals(shownVersionId)) {
+            shownVersionId = version.id;
+            versionNameField.setText(version.id);
+            versionNameHint.setText(" ");
+        }
+
+        // 分类面板跟随游戏实际读取的目录：版本隔离开启时是 versions/<id>，否则是根目录
+        Path launchDir = cn.lycreeper.core.LauncherConfig.get().isVersionIsolation()
+                ? LauncherPaths.isolatedGameDir(gameDir, version.id) : gameDir;
+        modsPanel.setDirectory(launchDir.resolve("mods"));
+        resourcePacksPanel.setDirectory(launchDir.resolve("resourcepacks"));
+        shaderPacksPanel.setDirectory(launchDir.resolve("shaderpacks"));
+        // 备份跟旧工具箱一致，放在同一游戏目录的 backups 下
+        savesPanel.setDirectory(launchDir.resolve("saves"),
+                cn.lycreeper.util.WorldManager.backupsDir(launchDir));
     }
 
     // ==================== 操作 ====================
+
+    private void renameSelected() {
+        VersionManager.InstalledVersion version = versionList.getSelectedValue();
+        if (version == null || busy) {
+            return;
+        }
+        String newName = versionNameField.getText().trim();
+        if (newName.isEmpty()) {
+            versionNameHint.setText("请输入版本名称");
+            return;
+        }
+        if (newName.equals(version.id)) {
+            versionNameHint.setText("名称没有变化");
+            return;
+        }
+        if (!newName.matches("[^\\\\/:*?\"<>|]+")) {
+            versionNameHint.setText("不能包含 \\ / : * ? \" < > |");
+            return;
+        }
+        if (versionManager.nameTaken(newName)) {
+            versionNameHint.setText("该名称已被占用");
+            return;
+        }
+
+        setBusy(true);
+        appendLog("正在重命名版本: " + version.id + " → " + newName);
+        Async.run(() -> {
+            try {
+                versionManager.rename(version.id, newName);
+                // 当前选中的版本改过名后，配置里的 lastVersion 也要跟着换
+                Async.onEdt(() -> {
+                    cn.lycreeper.core.LauncherConfig cfg =
+                            cn.lycreeper.core.LauncherConfig.get();
+                    if (version.id.equals(cfg.getLastVersion())) {
+                        cfg.setLastVersion(newName);
+                        try {
+                            cfg.save();
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                    appendLog("[成功] 版本已重命名为: " + newName);
+                    setBusy(false);
+                    versionNameHint.setText("已重命名");
+                    VersionEvents.fireVersionsChanged();
+                    recallSelection(newName);
+                });
+            } catch (IOException e) {
+                Async.onEdt(() -> {
+                    appendLog("[失败] 重命名失败: " + e.getMessage());
+                    versionNameHint.setText("重命名失败");
+                    setBusy(false);
+                });
+            }
+        });
+    }
+
+    /** 重命名 / 删除后重新扫描，并尽量选中指定版本。 */
+    private void recallSelection(String targetId) {
+        Async.supplyThen(versionManager::list, versions -> {
+            listModel.clear();
+            for (VersionManager.InstalledVersion version : versions) {
+                listModel.addElement(version);
+            }
+            countLabel.setText("已安装 " + versions.size() + " 个版本");
+            for (int i = 0; i < listModel.size(); i++) {
+                if (listModel.get(i).id.equals(targetId)) {
+                    versionList.setSelectedIndex(i);
+                    break;
+                }
+            }
+            if (versionList.getSelectedIndex() < 0 && !listModel.isEmpty()) {
+                versionList.setSelectedIndex(0);
+            }
+            updateDetails();
+        }, error -> appendLog("读取版本列表失败: " + error.getMessage()));
+    }
 
     private void repairSelected() {
         VersionManager.InstalledVersion version = versionList.getSelectedValue();
@@ -320,7 +489,7 @@ public class VersionManagerDialog extends JDialog {
                     appendLog("[成功] 修复完成: " + version.id);
                     VersionEvents.fireVersionsChanged();
                     setBusy(false);
-                    reload();
+                    recallSelection(version.id);
                 });
             } catch (TaskMonitor.CancelledException e) {
                 Async.onEdt(() -> {
@@ -379,7 +548,8 @@ public class VersionManagerDialog extends JDialog {
             Path dir = LauncherPaths.versionDir(gameDir, version.id);
             int result = JOptionPane.showConfirmDialog(this,
                     "确定要删除版本 " + version.displayName() + " 吗？\n\n"
-                            + dir + "\n\n该操作会删除整个版本目录（存档不受影响），且不可恢复。",
+                            + dir + "\n\n该操作会删除整个版本目录，且不可恢复。\n"
+                            + "若开启了版本隔离，该版本目录里的模组、资源包、光影和存档也会一并删除。",
                     "删除版本", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
             if (result != JOptionPane.YES_OPTION) {
                 return;
@@ -413,6 +583,7 @@ public class VersionManagerDialog extends JDialog {
     private void setBusy(boolean value) {
         this.busy = value;
         refreshButton.setEnabled(!value);
+        versionList.setEnabled(!value);
         cancelTaskButton.setVisible(value);
         cancelTaskButton.setEnabled(value);
         progressBar.setVisible(value);

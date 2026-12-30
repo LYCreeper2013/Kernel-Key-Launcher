@@ -7,13 +7,13 @@
 - ✅ 支持 Minecraft 正式版 / 快照版 / 旧版本
 - ✅ 支持 Fabric / Quilt / Forge / NeoForge 模组加载器
 - ✅ 自动安装与修复（客户端 jar、依赖库、全量资源、加载器）
-- ✅ 版本管理：删除 / 校验修复 / 打开版本目录
+- ✅ 版本管理：按版本管理模组 / 资源包 / 光影 / 存档，支持版本重命名、删除与校验修复
 - ✅ 离线登录 / 微软正版登录（OAuth 2.0 设备码流程）
 - ✅ 整合包（`.mrpack`）一键安装
 - ✅ Modrinth 模组搜索与下载
 - ✅ 缺少 Java 时自动下载 Eclipse Temurin JRE（8 / 17 / 21 / 25）
 - ✅ 游戏异常退出后自动分析崩溃报告
-- ✅ 工具箱：模组管理（启用 / 禁用 / 删除）、存档 zip 备份、快速联机、常用目录
+- ✅ 存档 zip 备份、模组 / 资源包 / 光影启停与删除
 - ✅ 下载页版本搜索 / 只看已安装 / 刷新列表，启动页快捷键与日志智能滚动
 - ✅ Minecraft.net 最新快照文章杂志页，支持后台机翻与本地缓存
 
@@ -47,22 +47,32 @@
 > 游戏异常退出后，启动器会读取本次启动产生的 `crash-reports/crash-*.txt`
 > 或 `hs_err_pid*.log`，弹窗显示崩溃原因与日志摘要。
 
-「启动」页右上角还可以打开 **版本管理**（删除 / 校验修复 / 打开版本目录）、
-**工具**（模组管理 / 存档备份 / 快速联机 / 常用目录）与 **设置**
+「启动」页右上角还可以打开 **版本管理** 与 **设置**
 （游戏目录、下载源、并发数、游戏窗口尺寸、高级启动参数）。
 
-### 工具箱与快捷键
+### 版本管理
 
-- **模组管理**：列出 `mods` 目录，按文件名搜索；启用 / 禁用通过 `.disabled`
-  后缀切换，也可以删除模组；改动在游戏下次启动时生效。
-- **存档备份**：把 `saves` 里的世界打包成 zip 存到 `backups`，不修改原存档；
-  备份在后台执行，可随时取消（取消会清理写了一半的文件）。
-- **快速联机**：勾选后启动游戏直接加入指定服务器；1.20+ 使用
-  `--quickPlayMultiplayer`，旧版本自动改用 `--server/--port`。
-- **常用目录**：一键打开游戏目录、启动器日志目录与 `screenshots`。
+点「启动」页的 **版本管理** 打开新界面，左侧选择版本，右侧管理该版本：
 
-「启动」页快捷键：`F5` 刷新版本列表、`Ctrl+Enter` 启动游戏、`Ctrl+,` 打开设置、
-`Ctrl+M` 打开工具箱。日志向上翻阅时不会被新日志强行拽回底部。
+- **模组**：列出 `mods` 目录，搜索、启用 / 禁用（`.disabled` 后缀）与删除。
+- **资源包**：列出 `resourcepacks` 目录，支持 zip 文件和资源包文件夹。
+- **光影**：列出 `shaderpacks` 目录，支持 zip 文件和光影包文件夹。
+- **存档**：列出 `saves` 里的世界，可备份为 zip（存到 `backups`）或删除。
+
+列表样式与下载页一致：每项显示图标、名称、简介，右侧是启用状态与体积。
+图标取自包内 `icon.png` / `pack.png` / `logoFile`，存档取世界目录里的
+`icon.png`；名称与简介从模组元数据（`fabric.mod.json`、`mods.toml`、
+`pack.mcmeta`）与存档 `level.dat` 读取，并按名称在麦块开放 API 里
+补上中文译名与中文简介（滚动到哪翻译到哪，结果有本地缓存）。
+- **版本名称**：输入新名称并点「重命名」，会同步重命名版本目录、JSON 与 jar，
+  并更新 JSON 里的 `id` / `jar` 字段；有版本继承它时会拒绝改名。
+- 另保留 **校验并修复**、**打开版本目录** 与 **删除** 操作。
+
+分类目录跟随游戏的读取位置：开启版本隔离时是 `versions/<版本名>/` 下的
+`mods` / `resourcepacks` / `shaderpacks` / `saves`，否则是游戏根目录。
+
+「启动」页快捷键：`F5` 刷新版本列表、`Ctrl+Enter` 启动游戏、`Ctrl+,` 打开设置。
+日志向上翻阅时不会被新日志强行拽回底部。
 
 「下载」页的 Minecraft 版本列表上方支持按版本号搜索、勾选「只看已安装」，
 以及强制刷新远程版本清单。
@@ -88,13 +98,17 @@ mvn package
 - `target/KKMCL.jar` —— 可执行胖 JAR，入口类 `cn.lycreeper.Launcher`
 - `target/KKMCL.exe` —— Windows 启动器（由 launch4j 生成）
 
-> 没有安装 Maven 时也可以直接编译：
+> 没有安装 Maven 时也可以直接编译（依赖都在 `libs/`）：
 >
 > ```bash
-> javac -encoding UTF-8 -cp "gson-2.10.1.jar" -d target/classes "@target/sources.txt"
+> javac -encoding UTF-8 -cp "libs/*" -d target/classes "@target/sources.txt"
 > ```
 >
 > 其中 `target/sources.txt` 是 `src/main/java` 下所有 `.java` 文件的路径清单。
+>
+> `libs/` 里除 Gson 与 MP3 解码库外，还包含 TwelveMonkeys 的
+> `imageio-webp`（及其 `imageio-core`、`common-*` 依赖），用于解码
+> Modrinth / 麦块返回的 WebP 图标；用 Maven 构建时由 `pom.xml` 自动拉取。
 
 ---
 
